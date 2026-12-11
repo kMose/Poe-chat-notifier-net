@@ -1,7 +1,9 @@
-# Generates the bundled default notification sound: default_sound.wav.
+# Generates the FALLBACK default notification sound: default_sound.wav.
 #
-# Matches build.md §15: a short two-note rising chime (E6 -> B6), ~0.37 s, 44.1 kHz mono,
-# peak normalised to -4.6 dB. Generated rather than shipped opaque so it can always be rebuilt.
+# The shipped default sound is the source asset assets\default_sound.wav, which build.ps1 copies
+# into bin\. This script only runs when that asset is missing, so that the app never ships without
+# a default sound. It produces a short two-note rising chime (E6 -> B6), 44.1 kHz mono, peak
+# normalised to -4.6 dB.
 param(
     [string]$OutDir
 )

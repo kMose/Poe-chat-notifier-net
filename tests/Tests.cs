@@ -710,11 +710,16 @@ namespace PoeChatNotifier.Tests
                 TestMain.Check("default sound decodes", pcm != null);
                 if (pcm != null)
                 {
-                    TestMain.Equal("default sound rate", 44100, pcm.SampleRate);
-                    TestMain.Equal("default sound mono", 1, pcm.Channels);
+                    // The bundled sound is a swappable asset (assets\default_sound.wav), so assert
+                    // only that it is a well-formed, audible 16-bit PCM file — not that it is the
+                    // original generated chime's exact mono/0.37 s shape.
+                    TestMain.Check("default sound has a sane sample rate",
+                        pcm.SampleRate >= 8000 && pcm.SampleRate <= 192000, pcm.SampleRate.ToString());
+                    TestMain.Check("default sound is mono or stereo",
+                        pcm.Channels == 1 || pcm.Channels == 2, pcm.Channels.ToString());
                     TestMain.Equal("default sound 16-bit", 16, pcm.BitsPerSample);
                     double secs = pcm.DurationMs / 1000.0;
-                    TestMain.Check("default sound ~0.37s", secs > 0.30 && secs < 0.45, secs + "s");
+                    TestMain.Check("default sound is short (0.05-5s)", secs > 0.05 && secs < 5.0, secs + "s");
                     // not a placeholder: it must contain real signal
                     int nonzero = 0;
                     for (int i = 0; i < pcm.Data.Length; i += 2)

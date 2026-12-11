@@ -68,9 +68,17 @@ function Invoke-Csc {
 
 # ---------------------------------------------------------------- tests
 if ($Test) {
-    # The suite asserts the bundled sound ships beside the exe (§14.3), so make sure it is there.
+    # The suite asserts a bundled sound ships beside the exe, so make sure it is there.
+    # Copy the source asset rather than regenerating it, so a custom sound is preserved and the
+    # suite validates the sound that actually ships.
     if (-not $SkipAssets) {
-        & (Join-Path $repoRoot 'tools\make-default-sound.ps1') -OutDir $outDir | Out-Null
+        $soundAsset = Join-Path $repoRoot 'assets\default_sound.wav'
+        if (Test-Path $soundAsset) {
+            Copy-Item -LiteralPath $soundAsset -Destination (Join-Path $outDir 'default_sound.wav') -Force
+        }
+        else {
+            & (Join-Path $repoRoot 'tools\make-default-sound.ps1') -OutDir $outDir | Out-Null
+        }
     }
 
     $sources = New-Object System.Collections.ArrayList
@@ -100,11 +108,25 @@ $sources = @(Get-ChildItem (Join-Path $repoRoot 'src') -Filter '*.cs' | Sort-Obj
 $exe = Join-Path $outDir 'poe-chat-notifier.exe'
 Write-Host "Compiling -> bin\$(Split-Path -Leaf $exe)"
 
-# Generate assets if missing (they are rebuildable from source, see tools/).
+# Copy or generate assets.
+#
+# The default sound is a source asset (assets\default_sound.wav) and is COPIED, never
+# overwritten: regenerating the built-in chime here would silently discard a custom sound.
+# The generator is only a fallback for when the asset is missing.
 if (-not $SkipAssets) {
     $icon = Join-Path $repoRoot 'src\app.ico'
     if (-not (Test-Path $icon)) { & (Join-Path $repoRoot 'tools\make-icon.ps1') }
-    & (Join-Path $repoRoot 'tools\make-default-sound.ps1') -OutDir $outDir | Out-Null
+
+    $soundAsset = Join-Path $repoRoot 'assets\default_sound.wav'
+    $soundOut = Join-Path $outDir 'default_sound.wav'
+    if (Test-Path $soundAsset) {
+        Copy-Item -LiteralPath $soundAsset -Destination $soundOut -Force
+        Write-Host ("default_sound.wav: copied from assets\ ({0:N0} bytes)" -f (Get-Item $soundOut).Length)
+    }
+    else {
+        Write-Warning "assets\default_sound.wav not found; regenerating the built-in chime."
+        & (Join-Path $repoRoot 'tools\make-default-sound.ps1') -OutDir $outDir | Out-Null
+    }
 }
 
 $extra = @('/target:winexe', '/main:PoeChatNotifier.Program')
