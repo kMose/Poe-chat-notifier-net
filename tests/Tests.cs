@@ -27,6 +27,8 @@ namespace PoeChatNotifier.Tests
             Suite("Tailer (§12)", TailerTests.Run);
             Suite("Notifier (§7, §11.7, §13)", NotifierTests.Run);
             Suite("Config (§9)", ConfigTests.Run);
+            Suite("Own character filter", OwnCharacterTests.Run);
+            Suite("Mute durations", MuteTests.Run);
             Suite("Audio (§8)", AudioTests.Run);
             Suite("Real log fixtures", RealLogTests.Run);
 
@@ -437,17 +439,23 @@ namespace PoeChatNotifier.Tests
 
         public static void Run()
         {
-            // basic firing
+            // basic firing: the default seed rule matches any guild message
             var h = new Harness();
             h.Feed(Env + "&KarateKing: can you help with this map");
             TestMain.Equal("seed rule fires", 1, h.Played.Count);
             TestMain.Equal("event recorded", 1, h.Events.Count);
             TestMain.Equal("event fired state", EventState.Fired, h.Events[0].State);
 
-            // keyword miss
+            // keyword miss, using a rule that is explicitly keyword-based rather than relying on
+            // whatever the seed rule happens to be
             var h2 = new Harness();
+            h2.Cfg.Rules.Clear();
+            h2.Cfg.Rules.Add(R("Help only", "help", Channel.Guild));
+            h2.Build();
             h2.Feed(Env + "&KarateKing: that was helpful");
             TestMain.Equal("whole-word miss does not fire", 0, h2.Played.Count);
+            h2.Feed(Env + "&KarateKing: can you help");
+            TestMain.Equal("whole-word hit does fire", 1, h2.Played.Count);
 
             // §7.3 priority: first enabled rule in list order wins
             var p = new Harness();
@@ -583,6 +591,142 @@ namespace PoeChatNotifier.Tests
     }
 
     // ==================================================================================
+    //  Own-character filter
+    // ==================================================================================
+    public static class OwnCharacterTests
+    {
+        private const string Env = "2026/11/22 11:00:00 1000 ab12 [INFO Client 1] ";
+
+        private sealed class H
+        {
+            public readonly List<AudioCommand> Played = new List<AudioCommand>();
+            public readonly List<MatchEvent> Events = new List<MatchEvent>();
+            public Notifier N;
+            public AppConfig Cfg = AppConfig.Defaults();
+
+            public H(string ownNames)
+            {
+                Cfg.MasterVolume = 100;
+                Cfg.GlobalCooldownMs = 0;
+                Cfg.Rules.Clear();
+                var r = new Rule
+                {
+                    Name = "Party all",
+                    Keywords = "",
+                    MatchAll = true,
+                    Channel = Channel.Party,
+                    CooldownMs = 0,
+                    Volume = 100
+                };
+                Cfg.Rules.Add(r);
+                Cfg.CharacterNames = ownNames;
+                N = new Notifier(c => Played.Add(c), e => Events.Add(e), () => null);
+                N.Configure(Cfg.Rules, Cfg.MasterVolume, Cfg.GlobalCooldownMs, Cfg.MuteUntilUnix, Cfg.CharacterNames);
+            }
+
+            public void Feed(string payload) { N.Process(LineParser.Parse(Env + payload)); }
+        }
+
+        public static void Run()
+        {
+            // Parsing of the setting itself.
+            TestMain.Equal("empty list -> none", 0, Notifier.ParseCharacterNames("").Length);
+            TestMain.Equal("commas and spaces trimmed", 2, Notifier.ParseCharacterNames(" Ben , Kárate ,").Length);
+            TestMain.Equal("whitespace-only entry ignored", 1, Notifier.ParseCharacterNames("  , ,Ben").Length);
+
+            // Matching
+            TestMain.Check("exact match", Notifier.IsOwnCharacter(new[] { "ben" }, "Ben"));
+            TestMain.Check("case-insensitive", Notifier.IsOwnCharacter(new[] { "ben" }, "BEN"));
+            TestMain.Check("non-ASCII name", Notifier.IsOwnCharacter(new[] { "小肌霸" }, "小肌霸"));
+            TestMain.Check("different name does not match", !Notifier.IsOwnCharacter(new[] { "ben" }, "Benny"));
+            TestMain.Check("substring does not match", !Notifier.IsOwnCharacter(new[] { "ben" }, "Aben"));
+            TestMain.Check("empty list matches nobody", !Notifier.IsOwnCharacter(new string[0], "Ben"));
+            TestMain.Check("nameless speaker does not match", !Notifier.IsOwnCharacter(new[] { "ben" }, ""));
+            TestMain.Check("prefix wildcard", Notifier.IsOwnCharacter(new[] { "ben*" }, "Benoit"));
+            TestMain.Check("prefix wildcard exact", Notifier.IsOwnCharacter(new[] { "ben*" }, "ben"));
+            TestMain.Check("prefix wildcard miss", !Notifier.IsOwnCharacter(new[] { "ben*" }, "Aben"));
+
+            // End-to-end: the whole point is that a rule stops firing on your own messages.
+            const string party = "%Ben: hello party";
+            const string other = "%Friend: hello back";
+
+            var off = new H("");
+            off.Feed(party);
+            TestMain.Equal("filter off: own message fires", 1, off.Played.Count);
+
+            var on = new H("Ben");
+            on.Feed(party);
+            TestMain.Equal("filter on: own message does not fire", 0, on.Played.Count);
+            TestMain.Equal("filter on: own message not logged", 0, on.Events.Count);
+            TestMain.Equal("filter on: own message still counted in census", 1L,
+                on.N.ChannelCensus[(int)Channel.Party]);
+
+            on.Feed(other);
+            TestMain.Equal("filter on: other player still fires", 1, on.Played.Count);
+            TestMain.Equal("filter on: other player logged", 1, on.Events.Count);
+
+            // Multiple characters, mixed case, and a whisper from yourself.
+            var multi = new H("Ben, KarateKing");
+            multi.Feed("%KarateKing: my other character");
+            TestMain.Equal("second listed character filtered", 0, multi.Played.Count);
+            multi.Feed("%benny: someone else");
+            TestMain.Equal("near-miss name still fires", 1, multi.Played.Count);
+
+            // A guild line from your own character is filtered too (whispers to self are not
+            // produced by the client, but guild lines from your own alt are).
+            var guild = new H("Ben");
+            guild.Feed("&Ben: my own guild message");
+            TestMain.Equal("own guild message filtered", 0, guild.Played.Count);
+        }
+    }
+
+    // ==================================================================================
+    //  Mute durations
+    // ==================================================================================
+    public static class MuteTests
+    {
+        public static void Run()
+        {
+            TestMain.Equal("seven durations offered", 7, MuteOptions.All.Length);
+
+            long[] expectedMinutes = { 5, 15, 30, 60, 120, 240, 360 };
+            for (int i = 0; i < MuteOptions.All.Length && i < expectedMinutes.Length; i++)
+            {
+                TestMain.Equal("duration #" + (i + 1) + " is " + expectedMinutes[i] + "m",
+                    expectedMinutes[i], (long)MuteOptions.All[i].Duration.TotalMinutes);
+            }
+
+            TestMain.Check("labels are human readable", MuteOptions.All[3].Label == "1 hour");
+
+            long now = MuteOptions.NowUnix();
+            long deadline = MuteOptions.DeadlineFor(TimeSpan.FromMinutes(15));
+            long delta = deadline - now;
+            TestMain.Check("deadline is ~15 minutes out", delta >= 898 && delta <= 901, delta.ToString());
+
+            // Descriptions
+            TestMain.Equal("no mute -> empty description", "", MuteOptions.DescribeRemaining(0));
+            TestMain.Equal("stale deadline -> empty description", "",
+                MuteOptions.DescribeRemaining(now - 60));
+            TestMain.Check("long mute describes a countdown",
+                MuteOptions.DescribeRemaining(now + 2 * 3600 + 5 * 60).StartsWith("muted for 2h"),
+                MuteOptions.DescribeRemaining(now + 2 * 3600 + 5 * 60));
+            TestMain.Check("short mute describes a clock time",
+                MuteOptions.DescribeRemaining(now + 10 * 60).StartsWith("muted until "),
+                MuteOptions.DescribeRemaining(now + 10 * 60));
+
+            // The notifier must respect a deadline set through the helper.
+            var cfg = AppConfig.Defaults();
+            var n = new Notifier(c => { }, e => { }, () => null);
+            n.Configure(cfg.Rules, cfg.MasterVolume, cfg.GlobalCooldownMs, 0, "");
+            TestMain.Check("not muted by default", !n.IsMuted);
+            n.SetMuteUntil(MuteOptions.DeadlineFor(TimeSpan.FromMinutes(5)));
+            TestMain.Check("muted after choosing a duration", n.IsMuted);
+            n.SetMuteUntil(0);
+            TestMain.Check("unmuted clears it", !n.IsMuted);
+        }
+    }
+
+    // ==================================================================================
     //  §9 Config
     // ==================================================================================
     public static class ConfigTests
@@ -595,13 +739,28 @@ namespace PoeChatNotifier.Tests
             {
                 string path = Path.Combine(dir, "poe-chat-notifier.toml");
 
-                // first-run defaults
+                // first-run defaults: one rule that matches all guild chat
                 var def = AppConfig.Defaults();
-                TestMain.Equal("seed rule name", "Guild ping", def.Rules[0].Name);
-                TestMain.Equal("seed keywords", "help", def.Rules[0].Keywords);
+                TestMain.Equal("seed rule name", "Guild chat", def.Rules[0].Name);
+                TestMain.Equal("seed has no keywords", "", def.Rules[0].Keywords);
+                TestMain.Check("seed is match-all", def.Rules[0].MatchAll);
                 TestMain.Equal("seed channel", Channel.Guild, def.Rules[0].Channel);
+                TestMain.Check("seed is enabled", def.Rules[0].Enabled);
+                TestMain.Equal("seed volume", 100, def.Rules[0].Volume);
                 TestMain.Equal("default master volume", 25, def.MasterVolume);
                 TestMain.Equal("default poll", 150, def.PollMs);
+
+                // The seed rule must actually fire on ordinary guild chat, with no keyword needed,
+                // and must not fire on other channels.
+                var seedCfg = AppConfig.Defaults();
+                seedCfg.GlobalCooldownMs = 0;
+                var seedPlayed = new List<AudioCommand>();
+                var seedNotifier = new Notifier(cmd => seedPlayed.Add(cmd), evt => { }, () => null);
+                seedNotifier.Configure(seedCfg.Rules, 100, 0, 0, "");
+                seedNotifier.Process(LineParser.Parse("2026/12/10 21:00:00 1 ab12 [INFO Client 1] &Guildie: anything at all"));
+                TestMain.Equal("seed fires on a plain guild message", 1, seedPlayed.Count);
+                seedNotifier.Process(LineParser.Parse("2026/12/10 21:00:01 1 ab12 [INFO Client 1] %Party: party chatter"));
+                TestMain.Equal("seed ignores other channels", 1, seedPlayed.Count);
 
                 // round-trip with tricky values
                 var c = AppConfig.Defaults();
@@ -611,6 +770,7 @@ namespace PoeChatNotifier.Tests
                 c.MasterVolume = 40;
                 c.GlobalCooldownMs = 2500;
                 c.MuteUntilUnix = 1893456000;
+                c.CharacterNames = "Ben, Kárate*";
                 c.Rules[0].Name = "Quote \" and \\ backslash";
                 c.Rules[0].Keywords = "help, 帮助, привет";
                 c.Rules[0].FromPlayer = "Ben[*]";
@@ -632,6 +792,7 @@ namespace PoeChatNotifier.Tests
                 TestMain.Equal("round-trip master volume", 40, l.MasterVolume);
                 TestMain.Equal("round-trip global cooldown", 2500L, l.GlobalCooldownMs);
                 TestMain.Equal("round-trip mute deadline", 1893456000L, l.MuteUntilUnix);
+                TestMain.Equal("round-trip character names", "Ben, Kárate*", l.CharacterNames);
                 TestMain.Equal("round-trip 12 rules", 12, l.Rules.Count);
                 TestMain.Equal("round-trip quote/backslash name", c.Rules[0].Name, l.Rules[0].Name);
                 TestMain.Equal("round-trip unicode keywords", c.Rules[0].Keywords, l.Rules[0].Keywords);

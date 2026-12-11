@@ -66,6 +66,9 @@ namespace PoeChatNotifier
 
         private long _muteUntilUnix;
 
+        /// <summary>Lower-cased own character names. Empty = the filter is off.</summary>
+        private string[] _ownCharacters = new string[0];
+
         public readonly long[] ChannelCensus = new long[(int)Channel.Other + 1];
         public long LinesParsed { get; private set; }
 
@@ -80,6 +83,12 @@ namespace PoeChatNotifier
 
         public void Configure(IList<Rule> rules, int masterVolume, long globalCooldownMs, long muteUntilUnix)
         {
+            Configure(rules, masterVolume, globalCooldownMs, muteUntilUnix, "");
+        }
+
+        public void Configure(IList<Rule> rules, int masterVolume, long globalCooldownMs, long muteUntilUnix,
+                              string ownCharacterNames)
+        {
             lock (_sync)
             {
                 _snapshot = new List<Rule>(rules ?? new List<Rule>()).ToArray();
@@ -90,7 +99,56 @@ namespace PoeChatNotifier
                 _masterVolume = AppConfig.Clamp(masterVolume, 0, 100);
                 _globalCooldownMs = Math.Max(0, globalCooldownMs);
                 _muteUntilUnix = muteUntilUnix;
+                _ownCharacters = ParseCharacterNames(ownCharacterNames);
             }
+        }
+
+        /// <summary>Split a comma-separated character list into lower-cased names.</summary>
+        public static string[] ParseCharacterNames(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return new string[0];
+
+            var list = new List<string>();
+            foreach (string part in raw.Split(','))
+            {
+                string name = part.Trim();
+                if (name.Length > 0) list.Add(name.ToLowerInvariant());
+            }
+            return list.ToArray();
+        }
+
+        /// <summary>
+        /// True when the line was authored by one of the player's own characters. Such lines are
+        /// ignored completely (no match, no sound, no log entry) so that a rule cannot notify you
+        /// about your own messages.
+        ///
+        /// Names are matched case-insensitively. A single trailing '*' is allowed as a prefix
+        /// wildcard; '*' anywhere else is treated literally, because PoE names may contain one.
+        /// </summary>
+        public static bool IsOwnCharacter(string[] ownCharacters, string speaker)
+        {
+            if (ownCharacters == null || ownCharacters.Length == 0) return false;
+            if (string.IsNullOrEmpty(speaker)) return false;
+
+            string s = speaker.Trim().ToLowerInvariant();
+            foreach (string candidate in ownCharacters)
+            {
+                if (candidate.EndsWith("*", StringComparison.Ordinal) && candidate.Length > 1)
+                {
+                    if (s.StartsWith(candidate.Substring(0, candidate.Length - 1), StringComparison.Ordinal))
+                        return true;
+                }
+                else if (string.Equals(candidate, s, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool IsOwnCharacter(string speaker)
+        {
+            lock (_sync) { return IsOwnCharacter(_ownCharacters, speaker); }
         }
 
         public bool IsMuted
@@ -137,6 +195,11 @@ namespace PoeChatNotifier
                 LinesParsed++;
 
                 if (line.Channel == Channel.Other) return;
+
+                // 2b. Ignore lines authored by the player's own characters. Checked after the census
+                //     (so the channel counts still include everything) but before any rule runs, so
+                //     your own messages can never fire a sound or add a match-log entry.
+                if (IsOwnCharacter(_ownCharacters, line.Name)) return;
 
                 // 3. collect every enabled rule that applies to the channel and matches the speaker
                 //    and keywords. A match_all rule ignores keywords but still respects the channel

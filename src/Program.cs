@@ -86,7 +86,9 @@ namespace PoeChatNotifier
 
             _tray.ShowSettingsRequested += delegate { ShowSettings(); };
             _tray.ToggleWatchingRequested += delegate { ToggleWatching(); };
-            _tray.MuteRequested += delegate { ToggleMute(); };
+            _tray.MuteForRequested += delegate(MuteOptions.Option option) { MuteFor(option); };
+            _tray.UnmuteRequested += delegate { Unmute(); };
+            _window.MuteChanged += delegate { UpdateTrayState(); };
             _tray.TestRequested += delegate { _core.PlayPreview("", config.MasterVolume); };
 
             bool headless = Array.IndexOf(args ?? new string[0], "--hidden") >= 0;
@@ -157,19 +159,28 @@ namespace PoeChatNotifier
             if (_window != null && !_window.IsDisposed) _window.SyncNow();
         }
 
-        private static void ToggleMute()
+        /// <summary>Mute for a fixed duration chosen from the tray submenu.</summary>
+        private static void MuteFor(MuteOptions.Option option)
         {
-            var n = _core.Notifier;
-            bool muted = n != null && n.IsMuted;
-            _core.SetMute(muted ? 0 : NowUnix() + 30 * 60);
+            _core.SetMute(MuteOptions.DeadlineFor(option.Duration));
             _core.Config.Save();
+            Log.Info("muted for " + option.Label);
+            UpdateTrayState();
+            if (_window != null && !_window.IsDisposed) _window.SyncNow();
+        }
+
+        private static void Unmute()
+        {
+            _core.SetMute(0);
+            _core.Config.Save();
+            Log.Info("unmuted");
             UpdateTrayState();
             if (_window != null && !_window.IsDisposed) _window.SyncNow();
         }
 
         private static long NowUnix()
         {
-            return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+            return MuteOptions.NowUnix();
         }
 
         private static void UpdateTrayState()
@@ -178,10 +189,18 @@ namespace PoeChatNotifier
             _tray.StartStopItem.Text = _core.Running ? "Stop watching" : "Start watching";
 
             var n = _core.Notifier;
-            _tray.MuteItem.Text = n != null && n.IsMuted ? "Unmute" : "Mute for 30 minutes";
+            bool muted = n != null && n.IsMuted;
+
+            // While muted, "Unmute now" appears and the submenu shows the deadline so the state is
+            // obvious without opening the window.
+            _tray.UnmuteItem.Visible = muted;
+            _tray.MuteMenu.Text = muted
+                ? "Mute for  (" + MuteOptions.DescribeRemaining(n.MuteUntilUnix) + ")"
+                : "Mute for";
+            _tray.MuteMenu.Checked = muted;
 
             string state = _core.Running ? "watching" : "stopped";
-            if (n != null && n.IsMuted) state += ", muted";
+            if (muted) state += ", muted";
             _tray.SetTooltip("PoE Chat Notifier — " + state);
         }
     }

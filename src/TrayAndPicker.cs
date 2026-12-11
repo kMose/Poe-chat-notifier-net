@@ -429,13 +429,17 @@ namespace PoeChatNotifier
         public NotifyIcon TrayIcon { get; private set; }
         public ToolStripMenuItem StartStopItem { get; private set; }
         public ToolStripMenuItem MuteItem { get; private set; }
+        public ToolStripMenuItem MuteMenu { get; private set; }
+        public ToolStripMenuItem UnmuteItem { get; private set; }
         public ToolStripMenuItem ShowItem { get; private set; }
         public ToolStripMenuItem ExitItem { get; private set; }
 
         public event EventHandler ShowSettingsRequested;
         public event EventHandler ToggleWatchingRequested;
-        public event EventHandler MuteRequested;
         public event EventHandler TestRequested;
+        /// <summary>Raised with the chosen <see cref="MuteOptions.Option"/>.</summary>
+        public event Action<MuteOptions.Option> MuteForRequested;
+        public event EventHandler UnmuteRequested;
 
         public TrayHost()
         {
@@ -463,17 +467,32 @@ namespace PoeChatNotifier
             TrayIcon.Visible = true;
 
             var menu = new ContextMenuStrip();
-            ShowItem = new ToolStripMenuItem("Settings…", null, (s, e) => Fire(ShowSettingsRequested));
+            ShowItem = new ToolStripMenuItem("Settings", null, (s, e) => Fire(ShowSettingsRequested));
             ShowItem.Font = new Font(ShowItem.Font, FontStyle.Bold);
             StartStopItem = new ToolStripMenuItem("Stop watching", null, (s, e) => Fire(ToggleWatchingRequested));
-            MuteItem = new ToolStripMenuItem("Mute for 30 minutes", null, (s, e) => Fire(MuteRequested));
+            // "Unmute" only makes sense while muted; it is shown/hidden from Program.UpdateTrayState.
+            UnmuteItem = new ToolStripMenuItem("Unmute now", null, (s, e) => Fire(UnmuteRequested));
+            UnmuteItem.Visible = false;
+
+            // "Mute for" nests the duration list, as requested.
+            MuteMenu = new ToolStripMenuItem("Mute for");
+            foreach (MuteOptions.Option option in MuteOptions.All)
+            {
+                MuteOptions.Option captured = option;
+                var item = new ToolStripMenuItem(captured.Label, null,
+                    (s, e) => { if (MuteForRequested != null) MuteForRequested(captured); });
+                MuteMenu.DropDownItems.Add(item);
+            }
+            MuteItem = MuteMenu;
+
             var testItem = new ToolStripMenuItem("Test sound", null, (s, e) => Fire(TestRequested));
             ExitItem = new ToolStripMenuItem("Exit", null, (s, e) => Application.Exit());
 
             menu.Items.Add(ShowItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(StartStopItem);
-            menu.Items.Add(MuteItem);
+            menu.Items.Add(UnmuteItem);
+            menu.Items.Add(MuteMenu);
             menu.Items.Add(testItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(ExitItem);

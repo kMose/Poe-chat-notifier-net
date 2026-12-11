@@ -25,13 +25,20 @@ namespace PoeChatNotifier
             return r;
         }
 
-        /// <summary>The seed rule created on first run (§7.2).</summary>
+        /// <summary>
+        /// The seed rule created on first run and whenever the last rule is deleted.
+        ///
+        /// Deliberately a "match all" rule on guild chat rather than one keyed on a particular word:
+        /// the point of the app is to not miss guild chat, so out of the box every guild message
+        /// pings, and the user narrows it down from there if they want.
+        /// </summary>
         public static Rule Seed()
         {
             return new Rule
             {
-                Name = "Guild ping",
-                Keywords = "help",
+                Name = "Guild chat",
+                Keywords = "",
+                MatchAll = true,
                 Channel = Channel.Guild,
                 Volume = 100,
                 CooldownMs = 1000,
@@ -97,6 +104,17 @@ namespace PoeChatNotifier
         public bool MinimizeToTray = true;
         public long MuteUntilUnix;
 
+        /// <summary>
+        /// The player's own character name(s), comma-separated. Lines whose speaker is one of these
+        /// are ignored entirely: no rule fires, no sound plays, and nothing is written to the match
+        /// log. This is what stops a rule from notifying you about your own messages, e.g. a
+        /// "match all" rule on the party channel firing every time you speak.
+        ///
+        /// Matching is case-insensitive and exact. A trailing "*" is honoured so people can list
+        /// a character whose level-suffix they do not want to type.
+        /// </summary>
+        public string CharacterNames = "";
+
         public List<Rule> Rules = new List<Rule>();
 
         /// <summary>Path the config was loaded from / will be saved to.</summary>
@@ -151,6 +169,7 @@ namespace PoeChatNotifier
             cfg.DebugLog = doc.GetBool("debug_log", cfg.DebugLog);
             cfg.MinimizeToTray = doc.GetBool("minimize_to_tray", cfg.MinimizeToTray);
             cfg.MuteUntilUnix = doc.GetLong("mute_until_unix", cfg.MuteUntilUnix);
+            cfg.CharacterNames = doc.GetString("character_names", cfg.CharacterNames);
 
             foreach (var table in doc.Tables)
             {
@@ -209,6 +228,7 @@ namespace PoeChatNotifier
             sb.AppendFormat("debug_log = {0}", DebugLog ? "true" : "false").AppendLine();
             sb.AppendFormat("minimize_to_tray = {0}", MinimizeToTray ? "true" : "false").AppendLine();
             sb.AppendFormat("mute_until_unix = {0}", MuteUntilUnix.ToString(CultureInfo.InvariantCulture)).AppendLine();
+            sb.AppendFormat("character_names = \"{0}\"", Toml.Escape(CharacterNames)).AppendLine();
 
             foreach (var r in Rules)
             {

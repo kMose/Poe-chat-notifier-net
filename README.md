@@ -43,11 +43,14 @@ poe-chat-notifier.toml           created beside the exe on first run
 ## Run
 
 Double-click `poe-chat-notifier.exe`. On first run it detects your PoE log (standalone, Steam
-and extra Steam libraries), creates the seed rule **"Guild ping"** (`help` in guild chat) and
-opens the settings window. Close the window and it stays in the tray.
+and extra Steam libraries), creates a single default rule called **"Guild chat"** that matches
+**every** guild message (no keyword needed), and opens the settings window. Close the window and it
+stays in the tray. Edit or add rules when you want to narrow it down to particular words or
+channels.
 
-Tray menu: **Settings…**, **Start/Stop watching**, **Mute for 30 minutes**, **Test sound**, **Exit**.
-Left-click the tray icon for settings.
+Tray menu: **Settings**, **Start/Stop watching**, **Unmute now** (while muted), **Mute for** (a
+submenu: 5, 15, 30 minutes, 1, 2, 4, 6 hours), **Test sound**, **Exit**. The same durations are on
+the settings window's status bar. Left-click the tray icon for settings.
 
 ![tray icon](src/app.ico)
 
@@ -69,6 +72,19 @@ Each rule is `keywords` + `channel` + optional `from_player`:
 - **Mute mutes the sound only** — matching, the log and the channel counts keep working, and
   cooldowns are not advanced, so the first unmuted match is not swallowed.
 
+## Muting and your own characters
+
+**Mute for** is available in the tray menu (a nested submenu) and on the settings window status bar:
+5, 15, 30 minutes, and 1, 2, 4 or 6 hours. Muting only silences sound: matching, the match log and
+the channel counts keep working, and cooldowns are not advanced, so the first match after unmuting
+is never swallowed. The deadline is stored in the config, so it survives a restart. While muted the
+tray shows **Unmute now** and the submenu caption shows the time remaining.
+
+**My character(s)** (Advanced options) is a comma-separated, case-insensitive list of your own
+character names. Lines spoken by those characters are ignored completely: no rule fires, no sound
+plays, and nothing is added to the match log. This is what stops a "match all" party rule from
+pinging you every time you speak. A trailing `*` matches a prefix (`KarateKing*`). Your own lines
+are still included in the channel census so the counts stay honest.
 ## The log contract
 
 Implemented exactly as specified, including the traps:
@@ -105,7 +121,7 @@ alias like `ty`/`veil`, or a non-ASCII glyph; multi-word names have a capitalise
 not on capitalisation alone. Result on the real log: ~4,783 genuine local/NPC lines and ~46,096
 engine lines correctly excluded.
 
-The census in the status bar (`guild=227 party=26 whisper=651 …`) is the fastest way to confirm
+The census in the status bar (`guild=227 party=26 whisper=651 ...`) is the fastest way to confirm
 your own log is being read at all.
 
 ## Tests

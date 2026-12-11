@@ -34,6 +34,7 @@ namespace PoeChatNotifier
         private CheckBox _chkMinimizeToTray;
         private CheckBox _chkDebugLog;
         private TextBox _txtConfigPath;
+        private TextBox _txtCharacterNames;
         private NumericUpDown _numMasterVolume;
         private NumericUpDown _numGlobalCooldown;
 
@@ -75,6 +76,8 @@ namespace PoeChatNotifier
         private ToolStripStatusLabel _stEvents;
         private ToolStripStatusLabel _stCensus;
         private ToolStripStatusLabel _stMute;
+        private ToolStripDropDownButton _btnMuteFor;
+        private ToolStripButton _btnUnmute;
 
         private int _editingIndex = -1;
         private bool _loading;
@@ -193,7 +196,7 @@ namespace PoeChatNotifier
             {
                 Dock = DockStyle.Top,
                 ColumnCount = 4,
-                RowCount = 4,
+                RowCount = 5,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Margin = new Padding(0),
@@ -203,7 +206,7 @@ namespace PoeChatNotifier
             adv.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             adv.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             adv.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int r = 0; r < 3; r++) adv.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int r = 0; r < 4; r++) adv.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             adv.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // config path soaks up slack
 
             adv.Controls.Add(new Label { Text = "Poll interval (ms):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
@@ -240,6 +243,22 @@ namespace PoeChatNotifier
             // Column 1 is a fixed-width column (the spin boxes) and column 3 takes the remaining
             // width, so the path box has to span both to stay useful.
             adv.SetColumnSpan(_txtConfigPath, 3);
+
+            // Own character name(s). Lines spoken by these are ignored completely, so a rule can
+            // never notify you about your own messages.
+            adv.Controls.Add(new Label { Text = "My character(s):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+            _txtCharacterNames = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(3, 4, 3, 4) };
+            adv.Controls.Add(_txtCharacterNames, 1, 4);
+            adv.SetColumnSpan(_txtCharacterNames, 3);
+            var charTip = new ToolTip();
+            charTip.SetToolTip(_txtCharacterNames,
+                "Comma-separated, case-insensitive. Lines spoken by these characters never trigger a rule " +
+                "or a sound. A trailing * matches a prefix, e.g. Ben*.");
+            _txtCharacterNames.Leave += delegate { OnSettingsChanged(); };
+            _txtCharacterNames.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter) { OnSettingsChanged(); e.SuppressKeyPress = true; }
+            };
 
             _grpAdvanced.Controls.Add(adv);
             top.Controls.Add(_grpAdvanced, 0, 2);
@@ -279,8 +298,23 @@ namespace PoeChatNotifier
             _stResets = new ToolStripStatusLabel("resets 0") { BorderSides = ToolStripStatusLabelBorderSides.Right };
             _stEvents = new ToolStripStatusLabel("events 0") { BorderSides = ToolStripStatusLabelBorderSides.Right };
             _stCensus = new ToolStripStatusLabel("") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-            _stMute = new ToolStripStatusLabel("");
-            _status.Items.AddRange(new ToolStripItem[] { _stState, _stLines, _stResets, _stEvents, _stCensus, _stMute });
+            _stMute = new ToolStripStatusLabel("") { ForeColor = SystemColors.ControlText };
+
+            // Status-bar mute chooser: the same fixed durations as the tray submenu, so the window
+            // and the tray offer one set of options.
+            _btnMuteFor = new ToolStripDropDownButton("Mute for");
+            _btnMuteFor.ShowDropDownArrow = true;
+            foreach (MuteOptions.Option option in MuteOptions.All)
+            {
+                MuteOptions.Option captured = option;
+                _btnMuteFor.DropDownItems.Add(new ToolStripMenuItem(captured.Label, null,
+                    delegate { MuteFor(captured); }));
+            }
+            _btnUnmute = new ToolStripButton("Unmute now", null, delegate { Unmute(); });
+            _btnUnmute.Visible = false;
+
+            _status.Items.AddRange(new ToolStripItem[] {
+                _stState, _stLines, _stResets, _stEvents, _stCensus, _stMute, _btnUnmute, _btnMuteFor });
 
             Controls.Add(split);
             Controls.Add(top);
@@ -494,11 +528,19 @@ namespace PoeChatNotifier
             _chkEnabled = new CheckBox { Text = "Enabled", AutoSize = true };
             ed.Controls.Add(_chkEnabled, 1, row++);
 
-            ed.Controls.Add(new Label { Text = "", AutoSize = true }, 0, row);
-            _btnApply = new Button { Text = "Apply", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-            ed.Controls.Add(_btnApply, 1, row++);
-
             _pnlEditor.Controls.Add(ed);
+
+            // Apply is a primary action, so it is pinned to the bottom of the editor pane rather
+            // than being the last row that can scroll out of view in a short pane.
+            var applyBar = new Panel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4, 2, 4, 4) };
+            _btnApply = new Button { Text = "Apply", AutoSize = true, Padding = new Padding(10, 2, 10, 2), Dock = DockStyle.Left };
+            applyBar.Controls.Add(_btnApply);
+            _pnlEditor.Controls.Add(applyBar);
+
+            // The scrollable form must not run underneath the pinned bar.
+            ed.Dock = DockStyle.Fill;
+            ed.AutoScroll = true;
+            _pnlEditor.AutoScroll = false;
 
             var rightHolder = new Panel { Dock = DockStyle.Fill };
             rightHolder.Controls.Add(_lblNoSelection);
@@ -585,6 +627,7 @@ namespace PoeChatNotifier
             _chkMinimizeToTray.Checked = c.MinimizeToTray;
             _chkDebugLog.Checked = c.DebugLog;
             _txtConfigPath.Text = c.ConfigPath;
+            _txtCharacterNames.Text = c.CharacterNames;
             Log.Verbose = c.DebugLog;
 
             UpdateStartStopButton();
@@ -666,12 +709,14 @@ namespace PoeChatNotifier
 
         private void AddRule()
         {
-            var r = new Rule();
+            // A new rule starts from the same match-all guild default as the seed rule: it is
+            // immediately valid (keywords are not required in match-all mode) and does something
+            // useful before the user edits it.
+            var r = Rule.Seed();
             r.Name = "New rule";
-            r.Channel = Channel.Guild;
+
             _core.Config.Rules.Add(r);
             SaveAndRebuild();
-            RefreshRuleList();
             _editingIndex = _core.Config.Rules.Count - 1;
             RefreshRuleList();
             SelectRule(_core.Config.Rules.Count - 1);
@@ -872,7 +917,7 @@ namespace PoeChatNotifier
                 MessageBox.Show(this,
                     "That folder does not contain Client.txt:\n\n" + r.Path +
                     "\n\nChoose the folder that has the game's Client.txt (usually the 'logs' folder), " +
-                    "or use Browse… to pick the file itself.",
+                    "or use Browse file to pick the file itself.",
                     "PoE Chat Notifier", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -962,6 +1007,7 @@ namespace PoeChatNotifier
             c.StartWatchingOnLaunch = _chkStartOnLaunch.Checked;
             c.MinimizeToTray = _chkMinimizeToTray.Checked;
             c.DebugLog = _chkDebugLog.Checked;
+            c.CharacterNames = _txtCharacterNames.Text.Trim();
             SaveAndRebuild();
         }
 
@@ -999,8 +1045,9 @@ namespace PoeChatNotifier
             }
 
             bool muted = n != null && n.IsMuted;
-            _stMute.Text = muted ? "MUTED until " + FromUnix(n.MuteUntilUnix).ToString("HH:mm") : "";
+            _stMute.Text = muted ? MuteOptions.DescribeRemaining(n.MuteUntilUnix).ToUpperInvariant() : "";
             _stMute.ForeColor = muted ? Color.DarkOrange : SystemColors.ControlText;
+            _btnUnmute.Visible = muted;
 
             _btnStartStop.Text = _core.Running ? "Stop" : "Start";
 
@@ -1026,6 +1073,17 @@ namespace PoeChatNotifier
         private static DateTime FromUnix(long unix)
         {
             return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).ToLocalTime().AddSeconds(unix);
+        }
+
+        /// <summary>
+        /// The match-log rows currently displayed, newest first. Exposed so the behaviour can be
+        /// verified end to end against a real window rather than only through unit tests.
+        /// </summary>
+        public string[] MatchLogRows()
+        {
+            var rows = new List<string>();
+            foreach (ListViewItem item in _lvEvents.Items) rows.Add(item.Text + " | " + item.SubItems[2].Text + " | " + item.SubItems[3].Text);
+            return rows.ToArray();
         }
 
         private void RefreshEvents()
@@ -1142,6 +1200,27 @@ namespace PoeChatNotifier
             Array.Sort(found, StringComparer.OrdinalIgnoreCase);
             _txtSoundPath.Text = found[0];
         }
+        private void MuteFor(MuteOptions.Option option)
+        {
+            _core.SetMute(MuteOptions.DeadlineFor(option.Duration));
+            _core.Config.Save();
+            Log.Info("muted for " + option.Label);
+            RefreshLive();
+            if (MuteChanged != null) MuteChanged(this, EventArgs.Empty);
+        }
+
+        private void Unmute()
+        {
+            _core.SetMute(0);
+            _core.Config.Save();
+            Log.Info("unmuted");
+            RefreshLive();
+            if (MuteChanged != null) MuteChanged(this, EventArgs.Empty);
+        }
+
+        /// <summary>Raised so the tray menu can mirror a mute set from the window.</summary>
+        public event EventHandler MuteChanged;
+
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             if (e.CloseReason == CloseReason.UserClosing)

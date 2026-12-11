@@ -93,7 +93,8 @@ namespace PoeChatNotifier
                     evt => RecordEvent(evt),
                     () => SoundPaths.DefaultSoundFile());
 
-                n.Configure(_config.Rules, _config.MasterVolume, _config.GlobalCooldownMs, _config.MuteUntilUnix);
+                n.Configure(_config.Rules, _config.MasterVolume, _config.GlobalCooldownMs, _config.MuteUntilUnix,
+                            _config.CharacterNames);
 
                 if (_notifier != null)
                 {
@@ -231,6 +232,9 @@ namespace PoeChatNotifier
                             continue;
                         }
 
+                        // Debug tracing happens before rule evaluation, so it shows everything the
+                        // tailer produced. Lines from your own characters are still traced, but the
+                        // notifier drops them before any rule, sound or match-log entry.
                         Log.Debug(parsed.Channel.ToString().ToLowerInvariant() + " | " + parsed.Name + " | " + parsed.Message);
 
                         try
