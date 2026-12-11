@@ -507,7 +507,6 @@ namespace PoeChatNotifier
 
             // §11.1: Shell_NotifyIcon silently fails in cloud-synced folders. Report it rather
             // than letting the user wonder where the icon went.
-            Load += (s, e) => VerifyRegistration();
 
             // Cloak the host window as soon as it has a handle: this is what actually keeps it out
             // of alt-tab and off the screen.
@@ -626,22 +625,6 @@ namespace PoeChatNotifier
             if (TrayIcon == null) return;
             if (text != null && text.Length > 63) text = text.Substring(0, 63);
             TrayIcon.Text = text;
-        }
-
-        private void VerifyRegistration()
-        {
-            string exeDir = SoundPaths.ExeDirectory;
-            string provider;
-            if (GamePaths.IsCloudSyncedPath(exeDir, out provider))
-            {
-                Log.Error("exe is inside a " + provider + " folder: the tray icon may silently fail", null);
-                TrayIcon.BalloonTipTitle = "Tray icon may not appear";
-                TrayIcon.BalloonTipText =
-                    "PoE Chat Notifier is running from a " + provider + " folder, which can stop Windows " +
-                    "from adding the tray icon.\n\nMove the .exe to a local folder such as C:\\Tools\\PoeChatNotifier.";
-                TrayIcon.BalloonTipIcon = ToolTipIcon.Warning;
-                try { TrayIcon.ShowBalloonTip(8000); } catch { }
-            }
         }
 
         protected override void Dispose(bool disposing)

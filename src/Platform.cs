@@ -180,22 +180,6 @@ namespace PoeChatNotifier
             return null;
         }
 
-        /// <summary>
-        /// §11.1: Shell_NotifyIcon silently refuses to add an icon when the exe lives in a
-        /// cloud-synced folder. Detect it and warn early instead of letting the user chase ghosts.
-        /// </summary>
-        public static bool IsCloudSyncedPath(string path, out string provider)
-        {
-            provider = null;
-            if (string.IsNullOrEmpty(path)) return false;
-            string p = path.ToLowerInvariant();
-            if (p.Contains(@"\onedrive")) { provider = "OneDrive"; return true; }
-            if (p.Contains(@"\dropbox")) { provider = "Dropbox"; return true; }
-            if (p.Contains(@")\google drive") || p.Contains(@"\google drive")) { provider = "Google Drive"; return true; }
-            if (p.Contains(@"\icloud")) { provider = "iCloud Drive"; return true; }
-            return false;
-        }
-
         /// <summary>Where the config lives: beside the exe when writable, else %LOCALAPPDATA%.</summary>
         public static string ConfigFilePath()
         {
