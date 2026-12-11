@@ -1,0 +1,29 @@
+﻿<Project>
+  <!--
+    PoE Chat Notifier â€” build definition.
+
+    Deliberately NOT a "dotnet new" project: this machine has the .NET 9/10 runtimes
+    but no .NET SDK, and the product requirement is a zero-install, single-exe tray app.
+    We therefore compile with the in-box .NET Framework 4.x C# compiler (csc.exe),
+    targeting .NET Framework 4.8 (present on every Windows 10/11 machine).
+
+    Build:  build\build.ps1        (or:  powershell -ExecutionPolicy Bypass -File build\build.ps1)
+    Test:   build\build.ps1 -Test
+
+    This file is documentation of the compile line; build.ps1 is the source of truth.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <Compiler>C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe</Compiler>
+    <LangVersion>5</LangVersion>
+    <Output>bin\poe-chat-notifier.exe</Output>
+    <References>
+      System.dll
+      System.Core.dll
+      System.Drawing.dll
+      System.Windows.Forms.dll
+    </References>
+    <Sources>..\src\*.cs</Sources>
+  </PropertyGroup>
+</Project>
+

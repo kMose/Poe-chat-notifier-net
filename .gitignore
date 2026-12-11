@@ -1,0 +1,23 @@
+﻿# Build output
+bin/
+obj/
+
+# Runtime artefacts (created beside the exe; contains users' local paths)
+*.toml
+*.pdb
+*.log
+
+# Probe/scratch folders used during development
+_scratch/
+_chk/
+_dlg/
+_shot/
+
+# OS noise
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Internal behavioural specification for a separate (Rust) project - not part of this repo
+build.md
+
