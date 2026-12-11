@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Threading;
 using System.Windows.Forms;
@@ -89,6 +90,7 @@ namespace PoeChatNotifier
             _tray.MuteForRequested += delegate(MuteOptions.Option option) { MuteFor(option); };
             _tray.UnmuteRequested += delegate { Unmute(); };
             _window.MuteChanged += delegate { UpdateTrayState(); };
+            _window.ThemeChanged += delegate { RebuildWindowForTheme(); };
             _tray.TestRequested += delegate { _core.PlayPreview("", config.MasterVolume); };
 
             bool headless = Array.IndexOf(args ?? new string[0], "--hidden") >= 0;
@@ -128,6 +130,37 @@ namespace PoeChatNotifier
         }
 
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// Rebuild the settings window after a theme change.
+        ///
+        /// The palette is baked into controls as they are created, so recolouring a live window would
+        /// mean restyling every control. Recreating it is simpler and guarantees a consistent result;
+        /// the new window is positioned where the old one was and the Advanced section stays open.
+        /// </summary>
+        private static void RebuildWindowForTheme()
+        {
+            if (_window == null || _window.IsDisposed) return;
+
+            Rectangle bounds = _window.WindowState == FormWindowState.Normal
+                ? _window.Bounds
+                : _window.RestoreBounds;
+            bool advancedOpen = _window.IsAdvancedExpanded;
+            bool wasVisible = Native.IsWindowVisible(_window.Handle);
+
+            _window.Dispose();
+
+            var rebuilt = new MainWindow(_core);
+            rebuilt.MuteChanged += delegate { UpdateTrayState(); };
+            rebuilt.ThemeChanged += delegate { RebuildWindowForTheme(); };
+            _window = rebuilt;
+
+            if (bounds.Width > 0 && bounds.Height > 0) _window.Bounds = bounds;
+            if (advancedOpen) _window.SetAdvancedExpanded(true);
+
+            if (wasVisible) Native.RestoreWindow(_window);
+            Log.Info("window rebuilt for theme " + _core.Config.Theme);
+        }
 
         private static void StartWatchingQuietly()
         {

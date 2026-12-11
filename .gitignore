@@ -21,3 +21,6 @@ desktop.ini
 # Internal behavioural specification for a separate (Rust) project - not part of this repo
 build.md
 
+# Scratch commit-message files
+_msg.txt
+

@@ -23,30 +23,30 @@ namespace PoeChatNotifier
         private RadioButton _rbPoe2;
         private TextBox _txtLogPath;
         private Button _btnBrowse;
-        private Button _btnBrowseFolder;
         private Button _btnDetect;
         private Button _btnStartStop;
 
         // Advanced (collapsed)
-        private GroupBox _grpAdvanced;
+        private Panel _grpAdvanced;
+        private SplitContainer _split;
         private NumericUpDown _numPollMs;
         private CheckBox _chkStartOnLaunch;
-        private CheckBox _chkMinimizeToTray;
         private CheckBox _chkDebugLog;
         private TextBox _txtConfigPath;
         private TextBox _txtCharacterNames;
+        private ComboBox _cboTheme;
+
+        /// <summary>Raised when the user picks a different theme; the host rebuilds the window.</summary>
+        public event EventHandler ThemeChanged;
         private NumericUpDown _numMasterVolume;
         private NumericUpDown _numGlobalCooldown;
 
         // Left: rule list
         private ListView _lvRules;
         private Button _btnAdd;
-        private Button _btnEdit;
         private Button _btnDuplicate;
         private Button _btnDelete;
         private Button _btnTest;
-        private Button _btnUp;
-        private Button _btnDown;
 
         // Right: editor
         private Panel _pnlEditor;
@@ -58,7 +58,6 @@ namespace PoeChatNotifier
         private TextBox _txtFromPlayer;
         private TextBox _txtSoundPath;
         private Button _btnBrowseSound;
-        private Button _btnBrowseSoundFolder;
         private Button _btnClearSound;
         private NumericUpDown _numRuleVolume;
         private NumericUpDown _numCooldown;
@@ -86,6 +85,11 @@ namespace PoeChatNotifier
         {
             _core = core;
 
+            // The palette must be chosen BEFORE any control is created: factories such as
+            // UiTheme.Card and StyleButton read UiTheme.Current when they run. Changing the theme
+            // therefore rebuilds the window (see Program.ApplyTheme), rather than recolouring.
+            UiTheme.Use(core == null || core.Config == null ? null : core.Config.Theme);
+
             Text = "PoE Chat Notifier";
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(920, 620);
@@ -93,6 +97,8 @@ namespace PoeChatNotifier
             KeyPreview = true;
             ShowInTaskbar = true;   // only visible while the window is shown; hidden = no taskbar slot
             StartPosition = FormStartPosition.CenterScreen;
+            UiTheme.ApplyWindow(this);
+            DoubleBuffered = true;
 
             BuildUi();
             BindConfig();
@@ -132,7 +138,8 @@ namespace PoeChatNotifier
             top.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             top.ColumnCount = 7;
             top.RowCount = 3;
-            top.Padding = new Padding(8, 8, 8, 4);
+            top.Padding = new Padding(12, 10, 12, 6);
+            top.BackColor = UiTheme.Current.Window;
             // Every row must be AutoSize so the "Advanced" group grows the bar when opened; with no
             // explicit styles the rows default to Absolute(0) and the group gets no height.
             top.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -146,7 +153,7 @@ namespace PoeChatNotifier
             top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            var lblSource = new Label { Text = "Log source:", AutoSize = true, Anchor = AnchorStyles.Left };
+            var lblSource = UiTheme.FieldLabel("Log source:");
 
             _rbPoe1 = new RadioButton { Text = "PoE 1", AutoSize = true, Checked = true };
             _rbPoe2 = new RadioButton { Text = "PoE 2", AutoSize = true };
@@ -155,23 +162,24 @@ namespace PoeChatNotifier
             flpRadio.Controls.Add(_rbPoe2);
 
             _txtLogPath = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(4, 4, 4, 4) };
-            _btnBrowse = MakeTextButton("Browse file");
-            _btnBrowseFolder = MakeTextButton("Browse folder");
-            _btnDetect = new Button { Text = "Detect", AutoSize = true, Margin = new Padding(2) };
-            _btnStartStop = new Button { Text = "Start", AutoSize = true, Width = 90, Margin = new Padding(2) };
+            // One picker: "Browse folder" and "Browse file" both opened the same Explorer dialog and
+            // the user can navigate to any folder from within it, so having two was redundant.
+            _btnBrowse = MakeTextButton("Browse");
+            _btnDetect = MakeTextButton("Detect");
+            _btnStartStop = MakeTextButton("Start", true);
             var tip = new ToolTip();
             tip.SetToolTip(_btnBrowse, "Open the Windows file picker to choose Client.txt");
-            tip.SetToolTip(_btnBrowseFolder, "Choose the game's 'logs' folder; Client.txt inside it is used");
+            tip.SetToolTip(_btnDetect, "Search the standard install locations for Client.txt");
 
             top.Controls.Add(lblSource, 0, 0);
             top.Controls.Add(flpRadio, 1, 0);
             top.Controls.Add(_txtLogPath, 2, 0);
             top.Controls.Add(_btnBrowse, 3, 0);
-            top.Controls.Add(_btnBrowseFolder, 4, 0);
-            top.Controls.Add(_btnDetect, 5, 0);
-            top.Controls.Add(_btnStartStop, 6, 0);
+            top.Controls.Add(_btnDetect, 4, 0);
+            top.Controls.Add(_btnStartStop, 5, 0);
+            top.SetColumnSpan(_btnStartStop, 2);
 
-            var lblAdv = new Label { Text = "Advanced", AutoSize = true, Font = new Font(Font, FontStyle.Bold) };
+
 
             // Advanced group, collapsed by default.
             //
@@ -181,22 +189,26 @@ namespace PoeChatNotifier
             // to be clipped. The group is therefore Dock=Top + AutoSize, sized by its inner table
             // (grown to its children, with a lowest row that takes up the slack), and floored by an
             // explicit MinimumSize so it can never collapse below the controls it holds.
-            _grpAdvanced = new GroupBox
+            // A GroupBox caption is painted by Windows in the system colour and ignores ForeColor,
+            // which made "Advanced" unreadable in the dark themes. Use a plain Panel plus a themed
+            // label instead, so the heading follows the palette like everything else.
+            _grpAdvanced = new Panel
             {
-                Text = "Advanced",
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Visible = false,
-                Padding = new Padding(8, 4, 8, 6),
-                Margin = new Padding(0, 2, 0, 2)
+                Padding = new Padding(10, 4, 10, 8),
+                Margin = new Padding(0, 2, 0, 2),
+                BackColor = UiTheme.Current.Surface,
+                ForeColor = UiTheme.Current.TextPrimary
             };
 
             var adv = new TableLayoutPanel
             {
                 Dock = DockStyle.Top,
                 ColumnCount = 4,
-                RowCount = 5,
+                RowCount = 6,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Margin = new Padding(0),
@@ -209,14 +221,14 @@ namespace PoeChatNotifier
             for (int r = 0; r < 4; r++) adv.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             adv.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // config path soaks up slack
 
-            adv.Controls.Add(new Label { Text = "Poll interval (ms):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+            adv.Controls.Add(UiTheme.FieldLabel("Poll interval (ms):"), 0, 0);
             _numPollMs = new NumericUpDown { Minimum = 50, Maximum = 2000, Increment = 50, Width = 80, Anchor = AnchorStyles.Left };
             adv.Controls.Add(_numPollMs, 1, 0);
-            adv.Controls.Add(new Label { Text = "Master volume (%):", AutoSize = true, Anchor = AnchorStyles.Left }, 2, 0);
+            adv.Controls.Add(UiTheme.FieldLabel("Master volume (%):"), 2, 0);
             _numMasterVolume = new NumericUpDown { Minimum = 0, Maximum = 100, Width = 80, Anchor = AnchorStyles.Left };
             adv.Controls.Add(_numMasterVolume, 3, 0);
 
-            adv.Controls.Add(new Label { Text = "Global cooldown (ms):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+            adv.Controls.Add(UiTheme.FieldLabel("Global cooldown (ms):"), 0, 1);
             _numGlobalCooldown = new NumericUpDown { Minimum = 0, Maximum = 60000, Increment = 100, Width = 80, Anchor = AnchorStyles.Left };
             adv.Controls.Add(_numGlobalCooldown, 1, 1);
 
@@ -229,15 +241,13 @@ namespace PoeChatNotifier
                 Margin = new Padding(0, 2, 0, 2)
             };
             _chkStartOnLaunch = new CheckBox { Text = "Start watching on launch", AutoSize = true, Margin = new Padding(0, 3, 18, 3) };
-            _chkMinimizeToTray = new CheckBox { Text = "Minimize to tray", AutoSize = true, Margin = new Padding(0, 3, 18, 3) };
             _chkDebugLog = new CheckBox { Text = "Debug log", AutoSize = true, Margin = new Padding(0, 3, 18, 3) };
             chkFlow.Controls.Add(_chkStartOnLaunch);
-            chkFlow.Controls.Add(_chkMinimizeToTray);
             chkFlow.Controls.Add(_chkDebugLog);
             adv.Controls.Add(chkFlow, 0, 2);
             adv.SetColumnSpan(chkFlow, 4);
 
-            adv.Controls.Add(new Label { Text = "Config file:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+            adv.Controls.Add(UiTheme.FieldLabel("Config file:"), 0, 3);
             _txtConfigPath = new TextBox { Dock = DockStyle.Fill, ReadOnly = true, Margin = new Padding(3, 4, 3, 4) };
             adv.Controls.Add(_txtConfigPath, 1, 3);
             // Column 1 is a fixed-width column (the spin boxes) and column 3 takes the remaining
@@ -246,7 +256,7 @@ namespace PoeChatNotifier
 
             // Own character name(s). Lines spoken by these are ignored completely, so a rule can
             // never notify you about your own messages.
-            adv.Controls.Add(new Label { Text = "My character(s):", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+            adv.Controls.Add(UiTheme.FieldLabel("My character(s):"), 0, 4);
             _txtCharacterNames = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(3, 4, 3, 4) };
             adv.Controls.Add(_txtCharacterNames, 1, 4);
             adv.SetColumnSpan(_txtCharacterNames, 3);
@@ -260,11 +270,60 @@ namespace PoeChatNotifier
                 if (e.KeyCode == Keys.Enter) { OnSettingsChanged(); e.SuppressKeyPress = true; }
             };
 
+            // Theme picker. Changing it rebuilds the window so every control picks up the palette.
+            adv.RowCount = 6;
+            adv.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            adv.Controls.Add(UiTheme.FieldLabel("Theme:"), 0, 5);
+            _cboTheme = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Anchor = AnchorStyles.Left,
+                Width = 200,
+                Margin = new Padding(3, 4, 3, 4)
+            };
+            foreach (Palette pal in UiTheme.Palettes) _cboTheme.Items.Add(pal.DisplayName);
+            adv.Controls.Add(_cboTheme, 1, 5);
+            var themeHint = UiTheme.HintLabel("applies immediately; the window reopens");
+            adv.Controls.Add(themeHint, 2, 5);
+            adv.SetColumnSpan(themeHint, 2);
+            _cboTheme.SelectedIndexChanged += delegate
+            {
+                if (_loading || _cboTheme.SelectedIndex < 0) return;
+                string id = UiTheme.Ids()[_cboTheme.SelectedIndex];
+                if (id == _core.Config.Theme) return;
+
+                _core.Config.Theme = id;
+                _core.Config.Save();
+                Log.Info("theme changed to " + id);
+                if (ThemeChanged != null) ThemeChanged(this, EventArgs.Empty);
+            };
+
             _grpAdvanced.Controls.Add(adv);
+
+            // The themed "Advanced" heading sits above the options, inside the same container.
+            var advInner = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0),
+                BackColor = UiTheme.Current.Surface
+            };
+            advInner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            advInner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            advInner.Controls.Add(UiTheme.HeadingLabel("Advanced"), 0, 0);
+            adv.Dock = DockStyle.Top;
+            advInner.Controls.Add(adv, 0, 1);
+
+            _grpAdvanced.Controls.Clear();
+            _grpAdvanced.Controls.Add(advInner);
             top.Controls.Add(_grpAdvanced, 0, 2);
             top.SetColumnSpan(_grpAdvanced, 7);
 
-            var lnkAdv = new LinkLabel { Text = "Show advanced options", AutoSize = true, Margin = new Padding(2) };
+            var lnkAdv = new LinkLabel { Text = "Show advanced options", AutoSize = true, Margin = new Padding(2, 2, 2, 4) };
+            UiTheme.StyleLink(lnkAdv);
             lnkAdv.LinkClicked += (s, e) =>
             {
                 _grpAdvanced.Visible = !_grpAdvanced.Visible;
@@ -274,6 +333,7 @@ namespace PoeChatNotifier
                 // which is what left the group clipped. Force the chain to re-measure.
                 _grpAdvanced.PerformLayout();
                 top.PerformLayout();
+                ApplySplitSizing();
                 PerformLayout();
                 Refresh();
             };
@@ -284,21 +344,41 @@ namespace PoeChatNotifier
             var split = new SplitContainer();
             split.Dock = DockStyle.Fill;
             split.Orientation = Orientation.Horizontal;
-            split.SplitterDistance = 420;
-            split.Panel1MinSize = 240;
-            split.Panel2MinSize = 120;
+            split.SplitterDistance = 500;
+            // Low minimums: the Advanced panel is tall, and generous minimums made the splitter
+            // clamp far above the available height, clipping the bottom of the editor.
+            split.Panel1MinSize = 180;
+            split.Panel2MinSize = 90;
+            _split = split;
+            split.Resize += delegate { ApplySplitSizing(); };
 
             BuildRulesPane(split.Panel1);
             BuildEventPane(split.Panel2);
 
             // ---------------- status bar ----------------
             _status = new StatusStrip();
-            _stState = new ToolStripStatusLabel("Stopped") { BorderSides = ToolStripStatusLabelBorderSides.Right };
-            _stLines = new ToolStripStatusLabel("lines 0") { BorderSides = ToolStripStatusLabelBorderSides.Right };
-            _stResets = new ToolStripStatusLabel("resets 0") { BorderSides = ToolStripStatusLabelBorderSides.Right };
-            _stEvents = new ToolStripStatusLabel("events 0") { BorderSides = ToolStripStatusLabelBorderSides.Right };
-            _stCensus = new ToolStripStatusLabel("") { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
-            _stMute = new ToolStripStatusLabel("") { ForeColor = SystemColors.ControlText };
+            _status.BackColor = UiTheme.Current.Surface;
+            _status.SizingGrip = false;
+            _status.Padding = new Padding(8, 0, 8, 0);
+
+            _stState = new ToolStripStatusLabel("Stopped")
+            {
+                Font = UiTheme.Metric,
+                ForeColor = UiTheme.Current.TextMuted,
+                BorderSides = ToolStripStatusLabelBorderSides.Right,
+                BorderStyle = Border3DStyle.Etched
+            };
+            _stLines = MetricLabel("lines 0");
+            _stResets = MetricLabel("resets 0");
+            _stEvents = MetricLabel("events 0");
+            _stCensus = new ToolStripStatusLabel("")
+            {
+                Spring = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = UiTheme.Current.TextMuted,
+                Font = UiTheme.Small
+            };
+            _stMute = new ToolStripStatusLabel("") { Font = UiTheme.Metric, ForeColor = SystemColors.ControlText };
 
             // Status-bar mute chooser: the same fixed durations as the tray submenu, so the window
             // and the tray offer one set of options.
@@ -310,7 +390,7 @@ namespace PoeChatNotifier
                 _btnMuteFor.DropDownItems.Add(new ToolStripMenuItem(captured.Label, null,
                     delegate { MuteFor(captured); }));
             }
-            _btnUnmute = new ToolStripButton("Unmute now", null, delegate { Unmute(); });
+            _btnUnmute = new ToolStripButton("Unmute", null, delegate { Unmute(); });
             _btnUnmute.Visible = false;
 
             _status.Items.AddRange(new ToolStripItem[] {
@@ -326,33 +406,28 @@ namespace PoeChatNotifier
             _rbPoe1.CheckedChanged += (s, e) => OnGameChanged();
             _rbPoe2.CheckedChanged += (s, e) => OnGameChanged();
             _btnBrowse.Click += (s, e) => BrowseLogFile();
-            _btnBrowseFolder.Click += (s, e) => BrowseLogFolder();
             _btnDetect.Click += (s, e) => DetectLogFile();
             _btnStartStop.Click += (s, e) => ToggleWatching();
 
             _btnAdd.Click += (s, e) => AddRule();
-            _btnEdit.Click += (s, e) => EditSelected();
             _btnDuplicate.Click += (s, e) => DuplicateRule();
             _btnDelete.Click += (s, e) => DeleteRule();
             _btnTest.Click += (s, e) => TestSound();
-            _btnUp.Click += (s, e) => MoveRule(-1);
-            _btnDown.Click += (s, e) => MoveRule(1);
 
-            _lvRules.SelectedIndexChanged += (s, e) => SelectRule(_lvRules.SelectedIndices.Count > 0 ? _lvRules.SelectedIndices[0] : -1);
-            _lvRules.DoubleClick += (s, e) => EditSelected();
+            _lvRules.SelectedIndexChanged += (s, e) => { if (IsLoaded) SelectRule(_lvRules.SelectedIndices.Count > 0 ? _lvRules.SelectedIndices[0] : -1); };
+            _lvRules.DoubleClick += (s, e) => { if (IsLoaded) EditSelected(); };
             _lvRules.ItemChecked += (s, e) => OnRuleChecked();
 
             _btnApply.Click += (s, e) => ApplyEditor();
             _chkMatchAll.CheckedChanged += (s, e) => _txtKeywords.Enabled = !_chkMatchAll.Checked;
             _btnBrowseSound.Click += (s, e) => BrowseSoundFile();
-            _btnBrowseSoundFolder.Click += (s, e) => BrowseSoundFolder();
             _btnClearSound.Click += (s, e) => { _txtSoundPath.Text = ""; };
 
             _numMasterVolume.ValueChanged += (s, e) => OnSettingsChanged();
             _numGlobalCooldown.ValueChanged += (s, e) => OnSettingsChanged();
             _numPollMs.ValueChanged += (s, e) => OnSettingsChanged();
             _chkStartOnLaunch.CheckedChanged += (s, e) => OnSettingsChanged();
-            _chkMinimizeToTray.CheckedChanged += (s, e) => OnSettingsChanged();
+            HookCheckboxToggling();
             _chkDebugLog.CheckedChanged += (s, e) =>
             {
                 Log.Verbose = _chkDebugLog.Checked;
@@ -363,25 +438,59 @@ namespace PoeChatNotifier
             {
                 if (e.KeyCode == Keys.Escape) { Hide(); e.Handled = true; }
             };
+
+            StyleInputsAndToggles();
         }
 
         /// <summary>
-        /// A button that is exactly as wide as its own text needs. Plain AutoSize together with a
-        /// shared FlowLayoutPanel made a wider label ("Browse folder") share the narrower one's size
-        /// and clip, so the width is measured here with TextRenderer.
+        /// Apply the palette to every input and toggle. Text boxes are white by default, which turns
+        /// into an unreadable block of glare in a dark theme, so they are explicitly coloured.
+        /// </summary>
+        private void StyleInputsAndToggles()
+        {
+            foreach (Control c in Descendants(this))
+            {
+                if (c is TextBox || c is NumericUpDown || c is ComboBox) UiTheme.StyleInput(c);
+                else if (c is GroupBox) c.ForeColor = UiTheme.Current.TextPrimary;
+                else if (c is CheckBox) UiTheme.StyleCheck((CheckBox)c);
+                else if (c is RadioButton) UiTheme.StyleRadio((RadioButton)c);
+            }
+            if (_txtConfigPath != null) _txtConfigPath.BackColor = UiTheme.Current.ButtonFace;
+        }
+
+        private static System.Collections.Generic.IEnumerable<Control> Descendants(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                yield return c;
+                foreach (Control d in Descendants(c)) yield return d;
+            }
+        }
+
+        /// <summary>
+        /// A themed button sized exactly to its own text. Plain AutoSize together with a shared
+        /// FlowLayoutPanel made a wider label share the narrower one's size and clip, so the width
+        /// is measured here with TextRenderer.
         /// </summary>
         private Button MakeTextButton(string text)
         {
+            return MakeTextButton(text, false);
+        }
+
+        /// <summary>A themed button; <paramref name="primary"/> uses the accent fill.</summary>
+        private Button MakeTextButton(string text, bool primary)
+        {
             var b = new Button { Text = text, AutoSize = false, AutoSizeMode = AutoSizeMode.GrowOnly };
+            UiTheme.StyleButton(b, primary);
             Size preferred = TextRenderer.MeasureText(text, b.Font);
-            b.Width = preferred.Width + 22;   // padding + focus rectangle
-            b.Height = 25;
-            b.Margin = new Padding(3, 3, 3, 3);
+            b.Width = preferred.Width + 24;   // padding + focus rectangle
+            b.Height = 28;
+            b.Margin = new Padding(0, 2, 6, 2);
             return b;
         }
         private void BuildRulesPane(Control host)
         {
-            var pane = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(8, 4, 8, 4) };
+            var pane = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(12, 4, 12, 6), BackColor = UiTheme.Current.Window };
             pane.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
             pane.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
 
@@ -390,20 +499,25 @@ namespace PoeChatNotifier
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-            var lblRules = new Label { Text = "Rules", Dock = DockStyle.Top, AutoSize = true, Font = new Font(Font, FontStyle.Bold) };
+            var lblRules = UiTheme.HeadingLabel("Rules");
 
             _lvRules = new ListView();
             _lvRules.Dock = DockStyle.Fill;
             _lvRules.View = View.Details;
             _lvRules.CheckBoxes = true;
-            _lvRules.FullRowSelect = true;
             _lvRules.HideSelection = false;
             _lvRules.MultiSelect = false;
-            _lvRules.GridLines = false;
             _lvRules.ShowItemToolTips = true;
-            _lvRules.Columns.Add("Rule", 150);
-            _lvRules.Columns.Add("Summary", 260);
-            _lvRules.Columns.Add("Vol", 50, HorizontalAlignment.Right);
+            UiTheme.StyleList(_lvRules);
+            _lvRules.Columns.Add("Rule", 140);
+            _lvRules.Columns.Add("Summary", 200);
+            _lvRules.Columns.Add("Vol", 46, HorizontalAlignment.Right);
+            _lvRules.Resize += delegate
+            {
+                int fixedWidth = 140 + 46;
+                int target = Math.Max(120, _lvRules.ClientSize.Width - fixedWidth - 2);
+                if (_lvRules.Columns[1].Width != target) _lvRules.Columns[1].Width = target;
+            };
             // §10.2 requires clicking ANYWHERE on a row to select it; FullRowSelect covers that.
             _lvRules.AllowDrop = true;
             _lvRules.ItemDrag += (s, e) =>
@@ -421,33 +535,51 @@ namespace PoeChatNotifier
                 if (int.TryParse((string)e.Data.GetData(typeof(string)), out from)) MoveRuleTo(from, target);
             };
 
-            // Wrap rather than clip: seven buttons do not fit the 46%-wide pane, and the old
-            // WrapContents=false + Dock=Fill combination silently hid "Down" beyond the edge.
+            // Rule actions.
+            //
+            // Deliberately NO "Edit" button: selecting a rule already opens it in the editor on the
+            // right, and double-click focuses the name, so an Edit button did nothing the selection
+            // had not already done.
+            //
+            // Deliberately NO "Up"/"Down" buttons: drag-to-reorder already covers this, and list
+            // order is just priority. The tip below makes the drag discoverable instead.
             var btnRow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Top,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = true,
-                Margin = new Padding(0, 4, 0, 0)
+                Margin = new Padding(0, 6, 0, 0)
             };
-            _btnAdd = new Button { Text = "Add", AutoSize = true };
-            _btnEdit = new Button { Text = "Edit", AutoSize = true };
-            _btnDuplicate = new Button { Text = "Duplicate", AutoSize = true };
-            _btnDelete = new Button { Text = "Delete", AutoSize = true };
-            _btnTest = new Button { Text = "Test", AutoSize = true };
-            _btnUp = new Button { Text = "Up", AutoSize = true, Margin = new Padding(10, 3, 3, 3) };
-            _btnDown = new Button { Text = "Down", AutoSize = true };
-            btnRow.Controls.AddRange(new Control[] { _btnAdd, _btnEdit, _btnDuplicate, _btnDelete, _btnTest, _btnUp, _btnDown });
+            _btnAdd = MakeTextButton("Add rule", true);
+            _btnDuplicate = MakeTextButton("Duplicate");
+            _btnDelete = MakeTextButton("Delete");
+            _btnTest = MakeTextButton("Test sound");
+            btnRow.Controls.AddRange(new Control[] { _btnAdd, _btnDuplicate, _btnDelete, UiTheme.Separator(), _btnTest });
 
-            var leftInner = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+            var lblDragHint = UiTheme.HintLabel("Drag to reorder · first match wins");
+            lblDragHint.Margin = new Padding(0, 4, 0, 0);
+
+            var buttonStack = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Margin = new Padding(0)
+            };
+            buttonStack.Controls.Add(btnRow);
+            buttonStack.Controls.Add(lblDragHint);
+
+            var leftInner = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1, BackColor = Color.Transparent, Padding = new Padding(12, 10, 12, 10) };
             leftInner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             leftInner.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             leftInner.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             leftInner.Controls.Add(lblRules, 0, 0);
             leftInner.Controls.Add(_lvRules, 0, 1);
-            leftInner.Controls.Add(btnRow, 0, 2);
-            left.Controls.Add(leftInner, 0, 0);
+            leftInner.Controls.Add(buttonStack, 0, 2);
+            left.Controls.Add(UiTheme.Card(leftInner), 0, 0);
 
             // --- right: editor ---
             _lblNoSelection = new Label
@@ -455,12 +587,13 @@ namespace PoeChatNotifier
                 Text = "No rule selected.\n\nSelect a rule on the left to edit it,\nor press Add to create one.",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = SystemColors.GrayText
+                ForeColor = UiTheme.Current.TextMuted,
+                Font = UiTheme.Body
             };
 
             _pnlEditor = new Panel { Dock = DockStyle.Fill, Visible = false, AutoScroll = true };
 
-            var ed = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(4) };
+            var ed = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(12, 8, 12, 4), BackColor = UiTheme.Current.Surface };
             ed.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             ed.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             ed.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -468,11 +601,11 @@ namespace PoeChatNotifier
             int row = 0;
             AddField(ed, row++, "Name", out _txtName);
             AddField(ed, row++, "Keywords", out _txtKeywords);
-            var lblKwHint = new Label { Text = "comma-separated · whole words · * = everything", AutoSize = true, ForeColor = SystemColors.GrayText };
+            var lblKwHint = UiTheme.HintLabel("comma-separated · whole words · * matches everything");
             ed.Controls.Add(lblKwHint, 1, row++);
             ed.SetColumnSpan(lblKwHint, 2);
 
-            ed.Controls.Add(new Label { Text = "Channel", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(4, 6, 8, 6) }, 0, row);
+            ed.Controls.Add(UiTheme.FieldLabel("Channel"), 0, row);
             _cboChannel = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left, Width = 160 };
             _cboChannel.Items.AddRange(new object[] { "any", "guild", "party", "whisper", "trade", "global", "local", "system", "other" });
             ed.Controls.Add(_cboChannel, 1, row++);
@@ -483,14 +616,11 @@ namespace PoeChatNotifier
             ed.SetColumnSpan(_chkMatchAll, 2);
 
             AddField(ed, row++, "From player", out _txtFromPlayer);
-            var lblFromHint = new Label { Text = "blank = anyone · comma-separated · * wildcard, e.g. Ben*", AutoSize = true, ForeColor = SystemColors.GrayText };
+            var lblFromHint = UiTheme.HintLabel("blank = anyone · comma-separated · * wildcard, e.g. Ben*");
             ed.Controls.Add(lblFromHint, 1, row++);
             ed.SetColumnSpan(lblFromHint, 2);
 
-            ed.Controls.Add(new Label { Text = "Sound", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(4, 6, 8, 6) }, 0, row);
-            // Three buttons plus the path box do not fit one line in the editor pane, and the
-            // ellipsis character renders as a stray underscore in the default UI font, so the
-            // labels stay plain ASCII.
+            ed.Controls.Add(UiTheme.FieldLabel("Sound"), 0, row);
             var soundRow = new FlowLayoutPanel
             {
                 AutoSize = true,
@@ -500,29 +630,41 @@ namespace PoeChatNotifier
                 Margin = new Padding(0)
             };
             _txtSoundPath = new TextBox { Width = 330, Margin = new Padding(3, 4, 3, 4) };
-            _btnBrowseSound = MakeTextButton("Browse file");
-            _btnBrowseSoundFolder = MakeTextButton("Browse folder");
+            // One picker instead of two: the folder variant opened the same file dialog, and the
+            // user can navigate to any folder inside it, so "Browse folder" was redundant.
+            _btnBrowseSound = MakeTextButton("Browse");
             _btnClearSound = MakeTextButton("Use default");
             soundRow.Controls.Add(_txtSoundPath);
             soundRow.Controls.Add(_btnBrowseSound);
-            soundRow.Controls.Add(_btnBrowseSoundFolder);
             soundRow.Controls.Add(_btnClearSound);
             var soundTip = new ToolTip();
-            soundTip.SetToolTip(_btnBrowseSound, "Open the Windows file picker to choose a .wav or .mp3");
-            soundTip.SetToolTip(_btnBrowseSoundFolder, "Choose a folder of sounds; the first .wav/.mp3 in it is used");
+            soundTip.SetToolTip(_btnBrowseSound, "Choose a .wav or .mp3 to play for this rule");
+            soundTip.SetToolTip(_btnClearSound, "Clear the path and use the bundled default sound");
             ed.Controls.Add(soundRow, 1, row++);
             ed.SetColumnSpan(soundRow, 2);
-            var lblSoundHint = new Label { Text = "blank = bundled default sound", AutoSize = true, ForeColor = SystemColors.GrayText };
+            var lblSoundHint = UiTheme.HintLabel("blank = bundled default sound");
             ed.Controls.Add(lblSoundHint, 1, row++);
             ed.SetColumnSpan(lblSoundHint, 2);
 
-            ed.Controls.Add(new Label { Text = "Volume", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(4, 6, 8, 6) }, 0, row);
-            _numRuleVolume = new NumericUpDown { Minimum = 0, Maximum = 100, Width = 80, Anchor = AnchorStyles.Left };
-            ed.Controls.Add(_numRuleVolume, 1, row++);
-
-            ed.Controls.Add(new Label { Text = "Cooldown (ms)", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(4, 6, 8, 6) }, 0, row);
-            _numCooldown = new NumericUpDown { Minimum = 0, Maximum = 600000, Increment = 100, Width = 100, Anchor = AnchorStyles.Left };
-            ed.Controls.Add(_numCooldown, 1, row++);
+            // Volume and Cooldown share a row: both are short numeric settings, and putting them
+            // side by side keeps the whole form inside the pane without needing to scroll.
+            var numRow = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                Margin = new Padding(0)
+            };
+            numRow.Controls.Add(UiTheme.FieldLabel("Volume"));
+            _numRuleVolume = new NumericUpDown { Minimum = 0, Maximum = 100, Width = 64, Margin = new Padding(0, 4, 18, 4) };
+            numRow.Controls.Add(_numRuleVolume);
+            numRow.Controls.Add(UiTheme.FieldLabel("Cooldown (ms)"));
+            _numCooldown = new NumericUpDown { Minimum = 0, Maximum = 600000, Increment = 100, Width = 84, Margin = new Padding(0, 4, 0, 4) };
+            numRow.Controls.Add(_numCooldown);
+            ed.Controls.Add(new Label { Text = "", AutoSize = true }, 0, row);
+            ed.Controls.Add(numRow, 1, row++);
+            ed.SetColumnSpan(numRow, 2);
 
             ed.Controls.Add(new Label { Text = "", AutoSize = true }, 0, row);
             _chkEnabled = new CheckBox { Text = "Enabled", AutoSize = true };
@@ -532,14 +674,17 @@ namespace PoeChatNotifier
 
             // Apply is a primary action, so it is pinned to the bottom of the editor pane rather
             // than being the last row that can scroll out of view in a short pane.
-            var applyBar = new Panel { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4, 2, 4, 4) };
-            _btnApply = new Button { Text = "Apply", AutoSize = true, Padding = new Padding(10, 2, 10, 2), Dock = DockStyle.Left };
+            var applyBar = new Panel { Dock = DockStyle.Bottom, Height = 40, Padding = new Padding(12, 6, 12, 6), BackColor = UiTheme.Current.Surface };
+            _btnApply = MakeTextButton("Apply", true);
+            _btnApply.Dock = DockStyle.Left;
+            _btnApply.Width = 92;
             applyBar.Controls.Add(_btnApply);
             _pnlEditor.Controls.Add(applyBar);
 
             // The scrollable form must not run underneath the pinned bar.
             ed.Dock = DockStyle.Fill;
             ed.AutoScroll = true;
+            ed.GrowStyle = TableLayoutPanelGrowStyle.AddRows;
             _pnlEditor.AutoScroll = false;
 
             var rightHolder = new Panel { Dock = DockStyle.Fill };
@@ -553,26 +698,63 @@ namespace PoeChatNotifier
 
         private static void AddField(TableLayoutPanel t, int row, string label, out TextBox box)
         {
-            t.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(4, 6, 8, 6) }, 0, row);
-            box = new TextBox { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 4, 4, 4) };
+            t.Controls.Add(UiTheme.FieldLabel(label), 0, row);
+            box = new TextBox { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 3, 4, 3) };
             t.Controls.Add(box, 1, row);
             t.SetColumnSpan(box, 2);
         }
 
+        private static ToolStripStatusLabel MetricLabel(string text)
+        {
+            return new ToolStripStatusLabel(text)
+            {
+                Font = UiTheme.Small,
+                ForeColor = UiTheme.Current.TextMuted,
+                BorderSides = ToolStripStatusLabelBorderSides.Right,
+                BorderStyle = Border3DStyle.Etched
+            };
+        }
+
+        private static Control LegendSwatch(string text, Color colour)
+        {
+            var host = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                Margin = new Padding(0, 6, 12, 0)
+            };
+            host.Controls.Add(new Panel { Width = 8, Height = 8, BackColor = colour, Margin = new Padding(0, 5, 5, 0) });
+            host.Controls.Add(new Label { Text = text, AutoSize = true, ForeColor = UiTheme.Current.TextMuted, Font = UiTheme.Small, Margin = new Padding(0) });
+            return host;
+        }
+
         private void BuildEventPane(Control host)
         {
-            var p = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Padding = new Padding(8, 4, 8, 4) };
+            var p = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Padding = new Padding(10, 6, 10, 8), BackColor = UiTheme.Current.Surface };
             p.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             p.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             var header = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-            header.Controls.Add(new Label { Text = "Match log", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 6, 12, 0) });
+            header.Controls.Add(new Label
+            {
+                Text = "Match log",
+                AutoSize = true,
+                Font = UiTheme.Heading,
+                ForeColor = UiTheme.Current.TextPrimary,
+                Margin = new Padding(0, 4, 12, 0)
+            });
+            // Colour legend mirrors the row colours, so the states are self-explanatory.
+            header.Controls.Add(LegendSwatch("played", Color.FromArgb(22, 128, 61)));
+            header.Controls.Add(LegendSwatch("muted", Color.FromArgb(176, 106, 0)));
+            header.Controls.Add(LegendSwatch("on cooldown", UiTheme.Current.TextMuted));
+            header.Controls.Add(new Panel { Width = 12, Height = 1, Margin = new Padding(0) });
 
-            var btnClearLog = new Button { Text = "Clear", AutoSize = true };
+            var btnClearLog = MakeTextButton("Clear log");
             btnClearLog.Click += (s, e) => { _core.ClearEvents(); RefreshEvents(); };
             header.Controls.Add(btnClearLog);
 
-            var btnResetCensus = new Button { Text = "Reset counts", AutoSize = true };
+            var btnResetCensus = MakeTextButton("Reset counts");
             btnResetCensus.Click += (s, e) =>
             {
                 var n = _core.Notifier;
@@ -580,15 +762,15 @@ namespace PoeChatNotifier
             };
             header.Controls.Add(btnResetCensus);
 
+            p.BackColor = UiTheme.Current.Surface;
             p.Controls.Add(header, 0, 0);
 
             _lvEvents = new ListView();
             _lvEvents.Dock = DockStyle.Fill;
             _lvEvents.View = View.Details;
-            _lvEvents.FullRowSelect = true;
-            _lvEvents.GridLines = false;
             _lvEvents.MultiSelect = true;
             _lvEvents.HideSelection = true;
+            UiTheme.StyleList(_lvEvents);
             _lvEvents.Columns.Add("Time", 70);
             _lvEvents.Columns.Add("Channel", 65);
             _lvEvents.Columns.Add("Player", 130);
@@ -624,10 +806,10 @@ namespace PoeChatNotifier
             _numMasterVolume.Value = AppConfig.Clamp(c.MasterVolume, 0, 100);
             _numGlobalCooldown.Value = AppConfig.Clamp((int)c.GlobalCooldownMs, 0, 60000);
             _chkStartOnLaunch.Checked = c.StartWatchingOnLaunch;
-            _chkMinimizeToTray.Checked = c.MinimizeToTray;
             _chkDebugLog.Checked = c.DebugLog;
             _txtConfigPath.Text = c.ConfigPath;
             _txtCharacterNames.Text = c.CharacterNames;
+            _cboTheme.SelectedIndex = UiTheme.IndexOf(c.Theme);
             Log.Verbose = c.DebugLog;
 
             UpdateStartStopButton();
@@ -664,6 +846,7 @@ namespace PoeChatNotifier
 
         private void SelectRule(int index)
         {
+            if (!IsLoaded) return;
             _editingIndex = index;
 
             if (index < 0 || index >= _core.Config.Rules.Count)
@@ -671,13 +854,13 @@ namespace PoeChatNotifier
                 // §10.2: the editor is hidden when unused, not left showing stale values.
                 _lblNoSelection.Visible = true;
                 _pnlEditor.Visible = false;
-                _btnEdit.Enabled = _btnDuplicate.Enabled = _btnDelete.Enabled = false;
-                _btnTest.Enabled = _btnUp.Enabled = _btnDown.Enabled = false;
+                _btnDuplicate.Enabled = _btnDelete.Enabled = false;
+                _btnTest.Enabled = false;
                 return;
             }
 
-            _btnEdit.Enabled = _btnDuplicate.Enabled = _btnDelete.Enabled = true;
-            _btnTest.Enabled = _btnUp.Enabled = _btnDown.Enabled = true;
+            _btnDuplicate.Enabled = _btnDelete.Enabled = true;
+            _btnTest.Enabled = true;
 
             // §10.2: selecting a rule OPENS it in the editor. Without this the right pane still says
             // "No rule selected" and selection looks broken.
@@ -784,17 +967,101 @@ namespace PoeChatNotifier
             _core.PlayPreview(r.SoundPath, r.Volume);
         }
 
+        /// <summary>
+        /// Shared guard for list and editor events.
+        ///
+        /// WinForms raises ItemChecked, SelectedIndexChanged and CellClick synchronously from inside
+        /// the native ListView's WndProc. During startup those can fire while the window is still
+        /// being constructed, i.e. before fields such as _core or the editor textboxes are assigned,
+        /// which threw a NullReferenceException from OnRuleChecked. Every handler now checks this
+        /// first and returns quietly until construction is finished.
+        /// </summary>
+        private bool IsLoaded
+        {
+            get { return _core != null && _txtName != null && _lvRules != null; }
+        }
+
         private void OnRuleChecked()
         {
-            if (_loading) return;
+            try
+            {
+                OnRuleCheckedCore();
+            }
+            catch (Exception ex)
+            {
+                // This handler fires from the native ListView window procedure, where an unhandled
+                // exception is fatal. Log the state and carry on rather than take the app down.
+                string core = _core == null ? "null" : "set";
+                string txt = _txtName == null ? "null" : "set";
+                string list = _lvRules == null ? "null" : "set";
+                string items = _lvRules == null ? "n/a" : _lvRules.Items.Count.ToString();
+                string rules = _core == null || _core.Config == null ? "n/a" : _core.Config.Rules.Count.ToString();
+                Log.Error("OnRuleChecked failed: " + ex.GetType().Name +
+                          " | core=" + core + " txtName=" + txt + " lvRules=" + list +
+                          " items=" + items + " rules=" + rules +
+                          " || " + ex.StackTrace, null);
+            }
+        }
+
+        private void OnRuleCheckedCore()
+        {
+            if (!IsLoaded || _loading) return;
             // Sync checkbox state back into the model.
             for (int i = 0; i < _lvRules.Items.Count && i < _core.Config.Rules.Count; i++)
             {
                 var r = _core.Config.Rules[i];
                 r.Enabled = _lvRules.Items[i].Checked;
-                _lvRules.Items[i].ForeColor = r.Enabled ? SystemColors.ControlText : SystemColors.GrayText;
+                _lvRules.Items[i].ForeColor = r.Enabled ? UiTheme.Current.TextPrimary : UiTheme.Current.TextMuted;
             }
             SaveAndRebuild();
+        }
+
+        /// <summary>
+        /// Neutralise the default checkbox click behaviour.
+        ///
+        /// With CheckBoxes enabled, a single click on a row toggles its checkbox. That means clicking
+        /// a rule to edit it also enabled or disabled it, which silently changed whether it fires.
+        /// Checking is now driven solely by the checkbox glyph (MouseDown), so a click elsewhere on
+        /// the row only selects the rule.
+        /// </summary>
+        private void HookCheckboxToggling()
+        {
+            _lvRules.MouseClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+
+                ListViewHitTestInfo hit;
+                try { hit = _lvRules.HitTest(e.Location); }
+                catch (ArgumentOutOfRangeException) { return; }   // empty list
+                if (hit.Item == null) return;
+
+                // The checkbox glyph occupies the left side of the row, before the first column text.
+                int checkWidth = 20;
+                if (e.X <= checkWidth) return;   // already handled by MouseDown
+
+                // Anywhere else in the row: keep the rule's enabled state exactly as it was.
+                if (hit.Item.Checked == _core.Config.Rules[hit.Item.Index].Enabled) return;
+                _loading = true;
+                hit.Item.Checked = _core.Config.Rules[hit.Item.Index].Enabled;
+                _loading = false;
+            };
+
+            _lvRules.MouseDown += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Left) return;
+                ListViewHitTestInfo hit;
+                try { hit = _lvRules.HitTest(e.Location); }
+                catch (ArgumentOutOfRangeException) { return; }
+                if (hit.Item == null) return;
+
+                int checkWidth = 20;
+                if (e.X > checkWidth) return;
+
+                // Toggle explicitly, and swallow the default click so it does not double-toggle.
+                hit.Item.Checked = !hit.Item.Checked;
+                hit.Item.ForeColor = hit.Item.Checked ? UiTheme.Current.TextPrimary : UiTheme.Current.TextMuted;
+                OnRuleChecked();
+            };
         }
 
         /// <summary>Read the editor into a Rule without committing it.</summary>
@@ -1005,7 +1272,6 @@ namespace PoeChatNotifier
             c.GlobalCooldownMs = (long)_numGlobalCooldown.Value;
             c.PollMs = (int)_numPollMs.Value;
             c.StartWatchingOnLaunch = _chkStartOnLaunch.Checked;
-            c.MinimizeToTray = _chkMinimizeToTray.Checked;
             c.DebugLog = _chkDebugLog.Checked;
             c.CharacterNames = _txtCharacterNames.Text.Trim();
             SaveAndRebuild();
@@ -1052,6 +1318,63 @@ namespace PoeChatNotifier
             _btnStartStop.Text = _core.Running ? "Stop" : "Start";
 
             RefreshEvents();
+        }
+
+        /// <summary>
+        /// Keep the rules/editor row tall enough for its buttons and Apply, and let the match log
+        /// take whatever is left. Opening the Advanced panel shrinks the available height, so the
+        /// splitter has to be re-clamped or the bottom of the editor is cut off.
+        /// </summary>
+        private void ApplySplitSizing()
+        {
+            if (_split == null) return;
+            try
+            {
+                // SplitterDistance does NOT throw for out-of-range values: the control silently
+                // clamps it (measured). Read it back rather than assuming an assignment took, and
+                // always keep it inside the current height, otherwise Panel1 is laid out taller than
+                // its container and the bottom of the editor (the Apply button) is cut off.
+                int height = _split.Height;
+                if (height <= 0) return;
+
+                int maximum = height - _split.Panel2MinSize - _split.SplitterWidth - 2;
+                if (maximum < 1) return;
+
+                int desired = Math.Min(500, maximum);
+                if (desired < 1) return;
+
+                _split.SplitterDistance = desired;
+
+                if (_split.SplitterDistance > height - _split.SplitterWidth - 2)
+                {
+                    // Belt and braces: force the splitter to the lowest workable position.
+                    _split.SplitterDistance = Math.Max(1, height - _split.SplitterWidth - 2);
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // Transient during layout; the next Resize pass corrects it.
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+            }
+        }
+
+        private void ApplySplitSizingSafe(object sender, EventArgs e)
+        {
+            ApplySplitSizing();
+        }
+
+        /// <summary>True when the Advanced section is currently expanded.</summary>
+        public bool IsAdvancedExpanded { get { return _grpAdvanced != null && _grpAdvanced.Visible; } }
+
+        /// <summary>Expand or collapse the Advanced section (used when rebuilding for a theme).</summary>
+        public void SetAdvancedExpanded(bool expanded)
+        {
+            if (_grpAdvanced == null) return;
+            _grpAdvanced.Visible = expanded;
+            _grpAdvanced.PerformLayout();
+            PerformLayout();
         }
 
         /// <summary>Force an immediate refresh (used when the window is shown from the tray).</summary>

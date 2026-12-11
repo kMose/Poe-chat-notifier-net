@@ -115,6 +115,12 @@ namespace PoeChatNotifier
         /// </summary>
         public string CharacterNames = "";
 
+        /// <summary>
+        /// Colour scheme id: "sand" (default), "slate", "night" or "ember". See <see cref="UiTheme"/>.
+        /// Unknown values fall back to the default rather than failing to load.
+        /// </summary>
+        public string Theme = "sand";
+
         public List<Rule> Rules = new List<Rule>();
 
         /// <summary>Path the config was loaded from / will be saved to.</summary>
@@ -170,6 +176,7 @@ namespace PoeChatNotifier
             cfg.MinimizeToTray = doc.GetBool("minimize_to_tray", cfg.MinimizeToTray);
             cfg.MuteUntilUnix = doc.GetLong("mute_until_unix", cfg.MuteUntilUnix);
             cfg.CharacterNames = doc.GetString("character_names", cfg.CharacterNames);
+            cfg.Theme = doc.GetString("theme", cfg.Theme);
 
             foreach (var table in doc.Tables)
             {
@@ -229,6 +236,7 @@ namespace PoeChatNotifier
             sb.AppendFormat("minimize_to_tray = {0}", MinimizeToTray ? "true" : "false").AppendLine();
             sb.AppendFormat("mute_until_unix = {0}", MuteUntilUnix.ToString(CultureInfo.InvariantCulture)).AppendLine();
             sb.AppendFormat("character_names = \"{0}\"", Toml.Escape(CharacterNames)).AppendLine();
+            sb.AppendFormat("theme = \"{0}\"", Toml.Escape(Theme)).AppendLine();
 
             foreach (var r in Rules)
             {

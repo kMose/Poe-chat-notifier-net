@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -29,6 +30,7 @@ namespace PoeChatNotifier.Tests
             Suite("Config (§9)", ConfigTests.Run);
             Suite("Own character filter", OwnCharacterTests.Run);
             Suite("Mute durations", MuteTests.Run);
+            Suite("Themes and contrast", ThemeTests.Run);
             Suite("Audio (§8)", AudioTests.Run);
             Suite("Real log fixtures", RealLogTests.Run);
 
@@ -727,7 +729,79 @@ namespace PoeChatNotifier.Tests
     }
 
     // ==================================================================================
-    //  §9 Config
+    //  Themes and contrast
+    // ==================================================================================
+    public static class ThemeTests
+    {
+        public static void Run()
+        {
+            var palettes = UiTheme.Palettes;
+            TestMain.Check("several themes are offered", palettes.Length >= 3, palettes.Length + " palettes");
+
+            // Each palette must meet WCAG AA for text and AA non-text for UI boundaries.
+            foreach (Palette p in palettes)
+            {
+                var problems = UiTheme.Audit(p);
+                TestMain.Check("theme '" + p.Id + "' passes contrast", problems.Count == 0,
+                    problems.Count == 0 ? null : string.Join("; ", problems.ToArray()));
+            }
+
+            // Sanity: the contrast maths itself.
+            TestMain.Check("black on white is 21:1",
+                Math.Abs(UiTheme.ContrastRatio(Color.Black, Color.White) - 21.0) < 0.1,
+                UiTheme.ContrastRatio(Color.Black, Color.White).ToString("0.00"));
+            TestMain.Check("identical colours are 1:1",
+                Math.Abs(UiTheme.ContrastRatio(Color.Red, Color.Red) - 1.0) < 0.001);
+            TestMain.Check("contrast is symmetric",
+                Math.Abs(UiTheme.ContrastRatio(Color.Navy, Color.White) - UiTheme.ContrastRatio(Color.White, Color.Navy)) < 0.001);
+
+            // EnsureContrast must fix a failing pair.
+            Color fixedColour = UiTheme.EnsureContrast(Color.FromArgb(200, 200, 200), Color.White, 4.5);
+            TestMain.Check("EnsureContrast reaches the minimum",
+                UiTheme.ContrastRatio(fixedColour, Color.White) >= 4.5,
+                UiTheme.ContrastRatio(fixedColour, Color.White).ToString("0.00"));
+            Color alreadyFine = Color.Black;
+            TestMain.Check("EnsureContrast leaves a good colour alone",
+                UiTheme.EnsureContrast(alreadyFine, Color.White, 4.5) == alreadyFine);
+
+            // Lookup behaviour
+            TestMain.Equal("default theme is sand", "sand", UiTheme.ById(null).Id);
+            TestMain.Equal("unknown theme falls back", "sand", UiTheme.ById("nonsense").Id);
+            TestMain.Equal("ids and palettes line up", palettes.Length, UiTheme.Ids().Length);
+            for (int i = 0; i < palettes.Length; i++)
+                TestMain.Equal("index round-trip for " + palettes[i].Id, i, UiTheme.IndexOf(palettes[i].Id));
+
+            // The intended improvement: the default theme must actually be higher contrast than the
+            // washed-out colours that were there before (250,250,252 canvas / 222,225,231 border).
+            Palette sand = UiTheme.ById("sand");
+            Color oldWindow = Color.FromArgb(250, 250, 252);
+            var oldBorder = Color.FromArgb(222, 225, 231);
+            TestMain.Check("canvas contrasts more than before",
+                UiTheme.ContrastRatio(sand.Border, sand.Window) > UiTheme.ContrastRatio(oldBorder, oldWindow),
+                UiTheme.ContrastRatio(sand.Border, sand.Window).ToString("0.00") + " vs " +
+                UiTheme.ContrastRatio(oldBorder, oldWindow).ToString("0.00"));
+
+            // Config round-trip
+            string dir = Path.Combine(Path.GetTempPath(), "pcn-theme-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string path = Path.Combine(dir, "cfg.toml");
+                var cfg = AppConfig.Defaults();
+                cfg.ConfigPath = path;
+                cfg.Theme = "ember";
+                TestMain.Equal("save ok", null, cfg.Save());
+                TestMain.Equal("theme round-trips", "ember", AppConfig.Load(path).Theme);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+    }
+
+    // ==================================================================================
+    //  Config
     // ==================================================================================
     public static class ConfigTests
     {
