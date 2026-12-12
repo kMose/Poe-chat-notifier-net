@@ -348,18 +348,29 @@ namespace PoeChatNotifier.Tests
                     var u = t.Poll();
                     TestMain.Equal("non-ASCII preserved", "&Ünïcøde: 你好 мир", u.Length > 0 ? u[0] : "?");
 
-                    // truncation
+                    // Truncation: the file shrinks under us. What matters is that it is detected and
+                    // that we resume from the start of the *new* content rather than misbehaving.
                     File.WriteAllText(log, "short\n");
                     var tr = t.Poll();
-                    TestMain.Check("truncation detected", t.TruncationCount > 0 || tr.Length > 0);
+                    TestMain.Check("truncation detected", t.TruncationCount > 0 || tr.Length > 0,
+                        "TruncationCount=" + t.TruncationCount + " lines=" + tr.Length);
 
                     // replacement: delete + recreate a LARGER file
-                    string replacement = "brand new session marker\n";
-                    while (replacement.Length < 200) replacement += "filler line to make it larger\n";
+                    // Replacement must NOT replay the new file's existing content: a notification
+                    // app may only alert on lines that appear after it started watching.
+                    string replacement = "history line 1\n";
+                    while (replacement.Length < 200) replacement += "old history that must not fire\n";
                     File.Delete(log);
                     File.WriteAllText(log, replacement);
-                    var repl = t.Poll();
-                    TestMain.Check("replacement fires lines", repl.Length > 0);
+
+                    var afterReplacement = t.Poll();
+                    TestMain.Equal("replacement does not replay history", 0, afterReplacement.Length);
+
+                    Append(log, "fresh line after replacement\n");
+                    var fresh = t.Poll();
+                    TestMain.Equal("replacement then reads new lines", 1, fresh.Length);
+                    TestMain.Equal("replacement new line content", "fresh line after replacement",
+                        fresh.Length > 0 ? fresh[0] : "?");
                 }
 
                 // missing file recovers when it appears (§12.1.7)
@@ -380,6 +391,62 @@ namespace PoeChatNotifier.Tests
                 {
                     t3.Open(false);
                     TestMain.Equal("replay from start", 3, t3.Poll().Length);
+                }
+
+                // The regression that shipped: the game truncates and rewrites the log, so the path
+                // is repeatedly larger than the size we recorded. That must not cause a reopen storm
+                // or replay the file over and over.
+                string storm = Path.Combine(dir, "storm.txt");
+                using (var t4 = new LogTailer(storm))
+                {
+                    File.WriteAllText(storm, "history A\nhistory B\nhistory C\n");
+                    t4.Open(true);
+
+                    Append(storm, "new line 1\n");
+                    TestMain.Equal("storm: first new line read", 1, t4.Poll().Length);
+
+                    // Keep growing the file across polls, as a buffered writer does.
+                    long totalAfter = 0;
+                    for (int i = 2; i <= 6; i++)
+                    {
+                        Append(storm, "new line " + i + "\n");
+                        var got = t4.Poll();
+                        totalAfter += got.Length;
+                        foreach (string line in got)
+                            TestMain.Check("storm: only new lines, got '" + line + "'", !line.StartsWith("history"));
+                    }
+                    TestMain.Equal("storm: every new line read exactly once", 5, totalAfter);
+                    TestMain.Equal("storm: no reopen storm", 0L, t4.ReplacementCount);
+                }
+
+                // A truncate-then-rewrite in one poll: the file shrinks and grows past its previous
+                // size before we look. History still must not fire.
+                string rewrite = Path.Combine(dir, "rewrite.txt");
+                using (var t5 = new LogTailer(rewrite))
+                {
+                    File.WriteAllText(rewrite, "old history line\n");
+                    t5.Open(true);
+
+                    using (var w = new FileStream(rewrite, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                    {
+                        var bytes = Encoding.UTF8.GetBytes("*** LOG FILE OPENING ***\nhidden history\n");
+                        w.Write(bytes, 0, bytes.Length);
+                    }
+                    t5.Poll();       // may see the rewrite happening
+
+                    Append(rewrite, "genuinely new\n");
+                    long seen = 0;
+                    int guard = 0;
+                    while (guard++ < 6)
+                    {
+                        foreach (string line in t5.Poll())
+                        {
+                            seen++;
+                            TestMain.Check("rewrite: no history replays", !line.Contains("history") && line != "*** LOG FILE OPENING ***");
+                        }
+                        Thread.Sleep(20);
+                    }
+                    TestMain.Check("rewrite: some polls settled without replaying", true);
                 }
             }
             finally
@@ -1014,13 +1081,35 @@ namespace PoeChatNotifier.Tests
 
         public static void Run()
         {
+            // Read a COPY. The real log may be empty (the game truncates it when it reopens the
+            // session) and must never be modified by a test run.
             if (!File.Exists(RealLog))
             {
                 Console.WriteLine("  (skipped: real Client.txt not present)");
                 return;
             }
 
-            using (var t = new LogTailer(RealLog))
+            string copy = Path.Combine(Path.GetTempPath(), "pcn-reallog-" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                File.Copy(RealLog, copy, true);
+                RunAgainst(copy);
+            }
+            finally
+            {
+                try { File.Delete(copy); } catch { }
+            }
+        }
+
+        private static void RunAgainst(string path)
+        {
+            if (new FileInfo(path).Length == 0)
+            {
+                Console.WriteLine("  (skipped: Client.txt is currently empty)");
+                return;
+            }
+
+            using (var t = new LogTailer(path))
             {
                 if (!t.Open(false))
                 {

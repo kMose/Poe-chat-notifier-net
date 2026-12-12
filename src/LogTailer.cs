@@ -47,6 +47,16 @@ namespace PoeChatNotifier
         private FileStream _stream;
         private long _offset;              // byte position we have consumed
         private FileIdentity _identity;
+        /// <summary>
+        /// Length of the file at the last successful open of the SAME file. Compared against the
+        /// path to detect a delete-and-recreate.
+        /// </summary>
+        private long _knownLength;
+        /// <summary>
+        /// Set while the path is missing or being rewritten. Polls return nothing until it settles,
+        /// so a half-written file is never mistaken for a new one.
+        /// </summary>
+        private bool _waitingForFile;
         private readonly StringBuilder _partial = new StringBuilder();
         private byte[] _buffer = new byte[64 * 1024];
 
@@ -65,8 +75,12 @@ namespace PoeChatNotifier
         public string Path { get { return _path; } }
 
         /// <summary>
-        /// Open (or re-open) the file at the path and seek to the end of it.
-        /// Passing startAtEnd=false is for tests that want replay from the beginning.
+        /// Open (or re-open) the file at the path.
+        ///
+        /// <paramref name="startAtEnd"/> is the normal case: a notification app must only ever alert
+        /// on NEW lines. Replaying existing content produces a burst of sounds for chat the user has
+        /// already seen, which is why every open after a replacement also seeks to the end.
+        /// Passing false is for tests that deliberately replay from the beginning.
         /// </summary>
         public bool Open(bool startAtEnd)
         {
@@ -80,15 +94,20 @@ namespace PoeChatNotifier
                     FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None);
 
                 _identity = ReadIdentity(_stream);
+                _waitingForFile = false;
+
                 if (startAtEnd)
                 {
                     _stream.Seek(0, SeekOrigin.End);
                     _offset = _stream.Length;
+                    // Whatever is already in the file at (re)open time is history, not news.
+                    _knownLength = _offset;
                 }
                 else
                 {
                     _stream.Seek(0, SeekOrigin.Begin);
                     _offset = 0;
+                    _knownLength = 0;
                 }
                 _partial.Length = 0;
                 return true;
@@ -113,31 +132,84 @@ namespace PoeChatNotifier
                 // when it appears we start at its end, never replaying history.
                 if (!Open(true))
                 {
+                    _waitingForFile = true;
                     return EmptyLines;
                 }
             }
 
             try
             {
-                if (NeedsReopen())
+                long pathLen;
+                FileIdentity pathId;
+                bool pathUsable = TryStatPath(out pathLen, out pathId);
+
+                if (pathUsable && pathLen < _knownLength)
                 {
-                    bool startAtEnd = false; // a replacement/truncation should be replayed from 0
+                    // Truncation: the same file shrank (the game rewrites Client.txt each session).
+                    // Seek to the start and read the new content, which is genuinely new to us.
+                    try
+                    {
+                        if (_stream.Length < _offset || pathLen < _offset)
+                        {
+                            _stream.Seek(0, SeekOrigin.Begin);
+                            _offset = 0;
+                            _partial.Length = 0;
+                        }
+                    }
+                    catch (IOException) { }
+                    _knownLength = pathLen;
+                    TruncationCount++;
+                }
+                else if (NeedsReopen())
+                {
                     Close();
-                    // Open at the *beginning* of the new file: it is brand-new content, and unlike a
-                    // fresh start there is no burst of history to skip (§12.3 "refires").
-                    if (!Open(startAtEnd)) return EmptyLines;
+
+                    // Start at the END of the new file, never at the beginning. Replaying a freshly
+                    // recreated log would fire a burst of alerts for chat that was already shown in
+                    // game. (The original moved off "replay everything" for exactly this reason.)
+                    if (!Open(true))
+                    {
+                        _waitingForFile = true;
+                        return EmptyLines;
+                    }
+
+                    _waitingForFile = false;
                     ReplacementCount++;
                     System.Threading.Interlocked.Increment(ref _reopenCountInternal);
+                }
+
+                if (_waitingForFile)
+                {
+                    // The path had vanished or was mid-rewrite. Only resume once the file is back and
+                    // stable, otherwise each poll would chase a file that keeps growing and reopen
+                    // over and over, which is what made old lines surface repeatedly.
+                    long settled;
+                    FileIdentity settledId;
+                    if (!TryStatPath(out settled, out settledId))
+                    {
+                        return EmptyLines;
+                    }
+                    if (settled == _knownLength)
+                    {
+                        _waitingForFile = false;
+                        if (!Open(true)) return EmptyLines;
+                    }
+                    else
+                    {
+                        _knownLength = settled;
+                        return EmptyLines;
+                    }
                 }
 
                 long length = SafeLength();
                 if (length < _offset)
                 {
-                    // Truncation: file shrank under us. Reset and replay from 0.
+                    // Safety net only: truncation is handled above via _knownLength, but if the
+                    // handle is mid-rewrite and reports a smaller size, never read past the end.
                     _stream.Seek(0, SeekOrigin.Begin);
                     _offset = 0;
                     _partial.Length = 0;
-                    TruncationCount++;
+                    if (_knownLength > length) _knownLength = length;
                 }
 
                 long available = length - _offset;
@@ -228,30 +300,36 @@ namespace PoeChatNotifier
         private char[] _chars;
 
         /// <summary>
-        /// §12.3 — the subtle part. Compare the identity of the file *at the path* (not the handle:
-        /// an open handle keeps pointing at the unlinked original and keeps reporting its size).
+        /// Detect a delete-and-recreate of the path.
+        ///
+        /// The subtlety: FileStream caches Length on the handle, and the game recreates the log by
+        /// truncating and rewriting it, so a growing path legitimately differs from what the handle
+        /// last reported. Comparing against that cached value re-opened the file on every poll and
+        /// replayed it from the beginning, which surfaced old chat repeatedly.
+        ///
+        /// So the check uses <see cref="_knownLength"/> (the size recorded when this same file was
+        /// opened), not the handle's stale size:
+        ///  - a different file index means a genuinely new file;
+        ///  - a shrink means truncation, handled by the poll loop;
+        ///  - a path that no longer exists means it is being rewritten, so wait for it to reappear.
         /// </summary>
         private bool NeedsReopen()
         {
-            long handleLen = _stream.Length;
-
             long pathLen;
             FileIdentity pathId;
             if (!TryStatPath(out pathLen, out pathId))
             {
-                // Path temporarily missing (mid-replacement). Force a reopen attempt next poll.
-                return true;
+                return true;                                  // deleted / being replaced
             }
 
             if (pathId.Valid && _identity.Valid && !pathId.Equals(_identity))
-                return true;                                  // replaced
+                return true;                                  // a different file now lives at the path
 
-            if (pathLen < _offset)
+            if (pathLen < _knownLength)
                 return true;                                  // truncated
 
-            if (pathLen != handleLen)
-                return true;                                  // handle stale vs. path: replaced
-
+            // Track normal growth so the next comparison is against the current size, not a stale one.
+            if (pathLen > _knownLength) _knownLength = pathLen;
             return false;
         }
 
