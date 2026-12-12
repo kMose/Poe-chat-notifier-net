@@ -31,6 +31,7 @@ namespace PoeChatNotifier.Tests
             Suite("Own character filter", OwnCharacterTests.Run);
             Suite("Mute durations", MuteTests.Run);
             Suite("Themes and contrast", ThemeTests.Run);
+            Suite("Game selection persists", GameSelectionTests.Run);
             Suite("Audio (§8)", AudioTests.Run);
             Suite("Real log fixtures", RealLogTests.Run);
 
@@ -866,6 +867,59 @@ namespace PoeChatNotifier.Tests
             }
         }
     }
+
+    // ==================================================================================
+    //  Which game is being logged must survive a restart
+    // ==================================================================================
+    public static class GameSelectionTests
+    {
+        public static void Run()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "pcn-game-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string path = Path.Combine(dir, "poe-chat-notifier.toml");
+
+                // Defaults are PoE 1.
+                TestMain.Equal("default game is poe1", "poe1", AppConfig.Defaults().Game);
+
+                // Choosing PoE 2 is written and read back.
+                var cfg = AppConfig.Defaults();
+                cfg.ConfigPath = path;
+                cfg.LogPathPoe1 = Path.Combine(dir, "poe1.txt");
+                cfg.LogPathPoe2 = Path.Combine(dir, "poe2.txt");
+                TestMain.Equal("save ok", null, cfg.Save());
+
+                cfg.Game = "poe2";
+                TestMain.Equal("save poe2 ok", null, cfg.Save());
+                TestMain.Equal("poe2 survives a reload", "poe2", AppConfig.Load(path).Game);
+                TestMain.Equal("poe2 makes the poe2 log active", cfg.LogPathPoe2,
+                    AppConfig.Load(path).ActiveLogPath());
+
+                // And switching back.
+                var back = AppConfig.Load(path);
+                back.Game = "poe1";
+                TestMain.Equal("save poe1 ok", null, back.Save());
+                TestMain.Equal("poe1 survives a reload", "poe1", AppConfig.Load(path).Game);
+
+                // An unknown value must not crash or silently become poe2.
+                File.WriteAllText(path, "game = \"something-else\"\n");
+                string odd = AppConfig.Load(path).Game;
+                TestMain.Check("unknown game value falls back to poe1 behaviour",
+                    odd != "poe2", odd);
+
+                // A config with no game key at all still loads as poe1.
+                File.WriteAllText(path, "master_volume = 20\n");
+                TestMain.Equal("missing game key defaults to poe1", "poe1", AppConfig.Load(path).Game);
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+    }
+
 
     // ==================================================================================
     //  Config

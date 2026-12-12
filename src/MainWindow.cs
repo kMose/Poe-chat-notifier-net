@@ -1280,9 +1280,28 @@ namespace PoeChatNotifier
         private void SaveAndRebuild()
         {
             string err = _core.Config.Save();
-            if (err != null) Log.Error("config save failed: " + err, null);
+            if (err != null)
+            {
+                Log.Error("config save failed: " + err, null);
+            }
+            else if (_lastSavedGame != _core.Config.Game)
+            {
+                // Verify the choice actually reached disk. Settings such as which game is being
+                // logged are easy to lose silently if a write is rejected, so read it back once
+                // when it changes rather than assuming Save() succeeded.
+                AppConfig check = AppConfig.Load(_core.Config.ConfigPath);
+                if (check.Game != _core.Config.Game)
+                    Log.Error("game choice did not persist: memory=" + _core.Config.Game +
+                              " disk=" + check.Game, null);
+                else
+                    Log.Info("game choice saved: " + _core.Config.Game);
+                _lastSavedGame = _core.Config.Game;
+            }
             _core.RebuildNotifier();
         }
+
+        /// <summary>Last game value confirmed on disk, so the read-back runs only on change.</summary>
+        private string _lastSavedGame;
 
         // ======================================================================
         //  Live refresh

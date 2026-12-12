@@ -124,7 +124,22 @@ namespace PoeChatNotifier
 
             Application.Run(_tray);
 
-            // Application.Exit() returns here.
+            // Application.Exit() returns here. Save once more on the way out so the state the user
+            // last saw (in particular which game is being logged) is definitely on disk, even if an
+            // earlier write was skipped or failed.
+            try
+            {
+                string saveError = _core.Config.Save();
+                if (saveError != null)
+                    Log.Error("could not save config on exit: " + saveError, null);
+                else
+                    Log.Info("saved config on exit; game=" + _core.Config.Game);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("save on exit threw", ex);
+            }
+
             try { _core.Dispose(); } catch { }
             return 0;
         }
